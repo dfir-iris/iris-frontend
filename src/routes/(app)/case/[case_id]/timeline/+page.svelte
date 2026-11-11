@@ -73,6 +73,7 @@
 	import { fieldClause } from './search-helpers';
 	import { toast } from '$lib/stores/toast.store';
 	import { parseTimelineCsv, timelineCsvDates } from './csv-import';
+	import { eventWallClockDate } from './event-datetime';
 	import CaseWorkspace from '../components/CaseWorkspace.svelte';
 	import type { TimelineFilterData, TimelineFilterFieldValue } from './types';
 	import { getHighlightedEventIds } from './helpers';
@@ -506,8 +507,7 @@
 		const payload: UpdateCaseTimelineEventBody = {
 			event_title: event.event_title,
 			event_category_id: event.event_category_id ?? 1,
-			event_date: event.event_date,
-			event_tz: event.event_tz,
+			...eventWallClockDate(event),
 			event_assets: event.event_assets ?? [],
 			event_iocs: event.event_iocs ?? [],
 			event_raw: event.event_raw ?? '',
@@ -532,8 +532,7 @@
 	): CreateCaseTimelineEventBody => ({
 		event_title: `DUPLICATED - ${event.event_title}`,
 		event_category_id: event.event_category_id ?? 1,
-		event_date: event.event_date,
-		event_tz: event.event_tz,
+		...eventWallClockDate(event),
 		event_assets: event.event_assets ?? [],
 		event_iocs: event.event_iocs ?? [],
 		event_assets_roles: eventLinkRolesPayload(

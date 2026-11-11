@@ -18,7 +18,7 @@
 	import { eventLinkRoles, eventLinkRolesPayload } from '$lib/utils/event-roles';
 	import type { CaseTimeline } from '$lib/services/case-timelines.service';
 	import TimelineEventForm, { type TimelineEventFormData } from './timeline-event-form.svelte';
-	import { normaliseEventTime } from '../event-datetime';
+	import { eventWallClockDate, normaliseEventTime } from '../event-datetime';
 
 	type Props = {
 		open: boolean;
@@ -143,11 +143,13 @@
 			return fallback != null ? [fallback] : [];
 		};
 
+		const stored = event ? eventWallClockDate(event) : undefined;
+
 		form = {
 			event_title: event?.event_title ?? '',
-			event_date: dateFromEvent(event?.event_date),
-			event_time: timeFromEvent(event?.event_date),
-			event_tz: event?.event_tz ?? '+00:00',
+			event_date: dateFromEvent(stored?.event_date),
+			event_time: timeFromEvent(stored?.event_date),
+			event_tz: stored?.event_tz ?? '+00:00',
 			event_content: event?.event_content ?? '',
 			event_raw: event?.event_raw ?? '',
 			event_source: event?.event_source ?? '',

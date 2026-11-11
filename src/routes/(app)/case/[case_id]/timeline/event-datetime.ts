@@ -28,6 +28,24 @@ export function nowEventDateTime(now: Date = new Date()): {
 }
 
 /**
+ * The date and offset to send back when re-saving a stored event. The
+ * backend keeps `event_date` normalised to UTC and the wall-clock date
+ * the analyst typed in `event_date_wtz`; pairing `event_date` with
+ * `event_tz` would shift the event by the offset on every save.
+ */
+export function eventWallClockDate(event: {
+	event_date: string;
+	event_date_wtz?: string | null;
+	event_tz?: string | null;
+}): { event_date: string; event_tz: string } {
+	if (event.event_date_wtz) {
+		return { event_date: event.event_date_wtz, event_tz: event.event_tz || '+00:00' };
+	}
+
+	return { event_date: event.event_date, event_tz: '+00:00' };
+}
+
+/**
  * A time as the backend reads it, `HH:MM:SS.mmm`. Time pickers leave
  * out the seconds and milliseconds when they are zero (`08:30`).
  */
