@@ -128,7 +128,7 @@
 >
 	{@const Icon = open ? FolderOpenIcon : FolderIcon}
 	<Icon class="h-4 w-4 shrink-0 {locked ? 'text-red-600' : 'text-muted-foreground'}" />
-	<span class="truncate">{folder.name}</span>
+	<span class="min-w-0 truncate">{folder.name}</span>
 	{#if isLockedNoteFolder(folder)}
 		<LockIcon class="ml-auto size-3 shrink-0 text-muted-foreground" aria-label="Locked" />
 	{/if}
@@ -184,7 +184,7 @@
 					{:else}
 						<FileTextIcon class="h-4 w-4 shrink-0 text-muted-foreground" />
 					{/if}
-					<span class="truncate">{getNoteTitle(note)}</span>
+					<span class="min-w-0 truncate">{getNoteTitle(note)}</span>
 				</Button>
 			{/each}
 		{/if}

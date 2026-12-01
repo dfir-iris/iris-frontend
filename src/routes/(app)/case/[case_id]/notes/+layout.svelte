@@ -189,15 +189,21 @@
 		contextMenu.name = name;
 	};
 
-	const newFolder = async (name = 'New Folder') => {
+	// Preselect the current folder as parent; the dialog lets the user
+	// pick another one, including the top level.
+	const newFolderParentId = $derived.by(() => {
+		const selected = notes.ui.selectedFolderId;
+		return selected == null || isFolderLocked(selected) ? null : selected;
+	});
+
+	const newFolder = async (name = 'New Folder', parentId: number | null = null) => {
 		showNewFolder = false;
 
 		closeContextMenu();
 
-		const selected = notes.ui.selectedFolderId;
 		await notes.createFolder({
 			name,
-			parent_id: isFolderLocked(selected) ? undefined : selected
+			parent_id: parentId === null || isFolderLocked(parentId) ? undefined : parentId
 		});
 	};
 
@@ -579,7 +585,9 @@
 
 <NotesNewFolderDialog
 	bind:open={showNewFolder}
-	onSubmit={(name) => newFolder(name)}
+	tree={notes.list.tree}
+	initialParentId={newFolderParentId}
+	onSubmit={(name, parentId) => newFolder(name, parentId)}
 	onCancel={() => (showNewFolder = false)}
 />
 
