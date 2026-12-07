@@ -115,6 +115,7 @@
 	} from './helpers/alerts-layout';
 	import { mergeAlerts } from './helpers/alerts-merge';
 	import { closeAlerts } from './helpers/alerts-close';
+	import { resolveSelectedAlertIds } from './helpers/alerts-selection';
 	import { assignAlertsToOwner, reassignAlertOwner, unassignAlert } from './helpers/alerts-assign';
 	import { unlinkAlertCase } from './helpers/alert-unlink';
 	import {
@@ -818,21 +819,8 @@
 		return null;
 	};
 
-	const getSelectedAlertIds = (): number[] => {
-		if (selectedAll) {
-			return alerts.list.ids;
-		}
-
-		const ids: number[] = [];
-
-		for (const alertId in selected) {
-			if (selected[alertId]) {
-				ids.push(Number(alertId));
-			}
-		}
-
-		return ids;
-	};
+	const getSelectedAlertIds = (): number[] =>
+		resolveSelectedAlertIds(alerts.list.ids, selected, selectedAll);
 
 	const getSelectedCount = (): number => getSelectedAlertIds().length;
 
