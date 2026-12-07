@@ -43,8 +43,8 @@ describe('alerts context — listGroupedPaginated', () => {
 
 	it('registers the page in byId and list.ids', async () => {
 		// Regression: the grouped load path used to bypass this bookkeeping,
-		// so `selectedAll` — which resolves to `list.ids` — pointed bulk
-		// actions at whatever page had been loaded before it.
+		// so bulk actions resolved against whatever page had been loaded
+		// before it.
 		listGrouped.mockResolvedValueOnce(
 			body([
 				{ kind: 'alert', alert: { alert_id: 1 } },

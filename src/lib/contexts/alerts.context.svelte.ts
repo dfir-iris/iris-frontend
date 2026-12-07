@@ -39,6 +39,13 @@ type FilterEnvelope = {
 	next_page?: number | null;
 };
 
+/** An alert reduced to what a bulk action over a whole search needs. */
+export type AlertRef = Pick<Alert, 'alert_id' | 'alert_tags'>;
+
+// Page size used to walk a whole search. Only two columns come back per
+// alert, so the pages can be far larger than a queue page.
+const MATCHING_PAGE_SIZE = 500;
+
 export type GroupedAlertPage = {
 	/** Clusters and lone alerts, in the order the queue should render them. */
 	units: AlertQueueUnit[];
@@ -195,9 +202,9 @@ export const createAlertsContext = (getId: (a: Alert) => number) => {
 	 * heading the second.
 	 *
 	 * It does the same `byId` / `list.ids` bookkeeping as `listPaginated`,
-	 * which is not optional — select-all resolves to `list.ids`, so a grouped
-	 * page that skipped it would leave bulk actions pointed at the previous
-	 * page's alerts.
+	 * which is not optional — the alerts page falls back to `byId` for the
+	 * selected alerts it no longer has on screen, so a grouped page that
+	 * skipped it would leave bulk actions without the alerts they act on.
 	 */
 	const listGroupedPaginated = async (
 		params: FilterAlertsParams = {},
@@ -242,6 +249,58 @@ export const createAlertsContext = (getId: (a: Alert) => number) => {
 			totalUnits: typeof raw?.total === 'number' ? raw.total : units.length,
 			page
 		};
+	};
+
+	/**
+	 * Every alert `params` matches, across all of its pages, by id and tags
+	 * — closing keeps each alert's tags, so the ids alone would not do.
+	 *
+	 * Leaves `list` and `byId` alone: these are fragments of alerts, not
+	 * rows to display. `null` if any page fails, so that a bulk action is
+	 * never run over part of a search while claiming the whole of it.
+	 */
+	const listAllMatching = async (
+		params: FilterAlertsParams,
+		options: ApiOptions = {}
+	): Promise<AlertRef[] | null> => {
+		const matching: AlertRef[] = [];
+		const seen = new Set<number>();
+
+		for (let page = 1; ; page++) {
+			const response = await AlertService.list(
+				{
+					...params,
+					page,
+					per_page: MATCHING_PAGE_SIZE,
+					observables: 'summary',
+					fields: 'alert_id,alert_tags'
+				},
+				options
+			);
+
+			if (
+				!response.ok ||
+				response.error ||
+				response.data === null ||
+				typeof response.data === 'string'
+			) {
+				return null;
+			}
+
+			const envelope = extractFilterEnvelope(response.data);
+			if (!envelope) return null;
+
+			for (const alert of envelope.data) {
+				// Offset paging can hand the same alert out twice when the
+				// queue moves under it.
+				if (seen.has(alert.alert_id)) continue;
+
+				seen.add(alert.alert_id);
+				matching.push({ alert_id: alert.alert_id, alert_tags: alert.alert_tags });
+			}
+
+			if (!envelope.next_page || envelope.data.length === 0) return matching;
+		}
 	};
 
 	const refresh = async (options: ApiOptions = {}) => load(list.params, options);
@@ -546,6 +605,7 @@ export const createAlertsContext = (getId: (a: Alert) => number) => {
 		load,
 		listPaginated,
 		listGroupedPaginated,
+		listAllMatching,
 		refresh,
 		loadSavedFilters,
 		getSavedFilter,

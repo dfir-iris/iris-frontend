@@ -1,6 +1,7 @@
 import type { Alert } from '$lib/types/resources/alert';
 import type { AlertIdentifier, UpdateAlertBody } from '$lib/services/alerts.service';
 import type { AlertStatus } from '$lib/services/alert-status.service';
+import { BULK_REQUEST_CONCURRENCY, mapWithConcurrency } from '$lib/utils/concurrency';
 import { getClosedAlertStatusId } from './alert-status';
 
 type CloseAlertsDeps = {
@@ -69,17 +70,15 @@ export const closeAlerts = async (
 	// the dialog's raw value must not reach `updateAlert` untouched.
 	const { alert_tags: entered, ...rest } = changes;
 
-	return await Promise.all(
-		alerts.map((alert) => {
-			const alert_tags = resolveCloseTags(alert.alert_tags, entered, mode);
+	return await mapWithConcurrency(alerts, BULK_REQUEST_CONCURRENCY, (alert) => {
+		const alert_tags = resolveCloseTags(alert.alert_tags, entered, mode);
 
-			return updateAlert(alert.alert_id, {
-				...rest,
-				alert_status_id: closedStatusId,
-				alert_resolution_status_id: changes.alert_resolution_status_id,
-				alert_note: changes.alert_note,
-				...(alert_tags === undefined ? {} : { alert_tags })
-			});
-		})
-	);
+		return updateAlert(alert.alert_id, {
+			...rest,
+			alert_status_id: closedStatusId,
+			alert_resolution_status_id: changes.alert_resolution_status_id,
+			alert_note: changes.alert_note,
+			...(alert_tags === undefined ? {} : { alert_tags })
+		});
+	});
 };

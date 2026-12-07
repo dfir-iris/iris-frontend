@@ -11,7 +11,11 @@
 	import { getTotal, isFiniteNumberString, toApiDate } from '$lib/utils';
 	import type { Alert } from '$lib/types/resources/alert';
 	import { DEFAULT_ITEMS_PER_PAGE } from '$lib/config/api.config';
-	import { ALERTS_CTX, type AlertsContext } from '$lib/contexts/alerts.context.svelte';
+	import {
+		ALERTS_CTX,
+		type AlertRef,
+		type AlertsContext
+	} from '$lib/contexts/alerts.context.svelte';
 	import { CASES_CTX, type CasesContext } from '$lib/contexts/cases.context.svelte';
 	import {
 		COMMENTS_PANEL_CTX,
@@ -32,6 +36,7 @@
 	import { toast } from '$lib/components/ui/toast';
 	import type { AlertQueueUnit } from '$lib/types/resources/alert-queue-unit';
 	import { pruneAlertQueueUnits, replaceAlertInQueueUnits } from '$lib/utils/alert-queue';
+	import { BULK_REQUEST_CONCURRENCY, mapWithConcurrency } from '$lib/utils/concurrency';
 	import {
 		AlertResolutionService,
 		type AlertResolution
@@ -114,9 +119,18 @@
 		type AlertsLayout
 	} from './helpers/alerts-layout';
 	import { mergeAlerts } from './helpers/alerts-merge';
-	import { closeAlerts } from './helpers/alerts-close';
-	import { resolveSelectedAlertIds } from './helpers/alerts-selection';
-	import { assignAlertsToOwner, reassignAlertOwner, unassignAlert } from './helpers/alerts-assign';
+	import { closeAlerts, type ClosableAlert } from './helpers/alerts-close';
+	import {
+		alertSearchKey,
+		isAlertSelected,
+		resolveSelectedAlertIds
+	} from './helpers/alerts-selection';
+	import {
+		assignAlertsToOwner,
+		reassignAlertOwner,
+		reassignAlertsOwner,
+		unassignAlert
+	} from './helpers/alerts-assign';
 	import { unlinkAlertCase } from './helpers/alert-unlink';
 	import {
 		parseAlertSort,
@@ -201,8 +215,16 @@
 	let savingFilter = $state(false);
 
 	let selecting = $state(false);
-	let selectedAll = $state(false);
 	let selected = $state<Record<number, boolean>>({});
+	// Set by "Select all N alerts matching this search": every alert the
+	// search matched at that moment, and the key of that search so the
+	// selection can be dropped once the search changes. See
+	// `helpers/alerts-selection.ts` for how it combines with `selected`.
+	let searchSelection = $state<{ key: string; alerts: AlertRef[] } | null>(null);
+	let selectingSearch = $state(false);
+	// Progress of the bulk action running, if any — over a whole search it
+	// can take a while, and a second click must not start it twice.
+	let bulkProgress = $state<{ done: number; total: number } | null>(null);
 	let expanded = $state<Record<number, boolean>>({});
 
 	let alertsData = $state<Paginated<Alert>>({
@@ -568,23 +590,13 @@
 		return true;
 	};
 
-	const loadAlerts = async (next: QueryState) => {
-		// The board scopes and pages its own query (unassigned-only,
-		// terminal statuses excluded, every page up front), so the list
-		// request would be dead weight while it is on screen.
-		if (next.view === 'board') {
-			status = 'ready';
-			return;
-		}
-
-		status = 'loading';
-
+	const toListParams = (next: QueryState): FilterAlertsParams => {
 		// An order the queue cannot draw a header caret for is not one it
 		// should ask the server for either — otherwise a hand-edited
 		// `order_by` sorts the rows one way while the headers claim another.
 		const sort = parseAlertSort(next.filters.order_by, next.filters.sort);
 
-		const params = {
+		return {
 			...next.filters,
 			order_by: sort.column,
 			sort: sort.dir,
@@ -600,7 +612,27 @@
 			// (`fullAlertObservables`). Cards opened expanded show them all,
 			// so that layout still asks for everything up front.
 			observables: next.view === 'list' && next.expanded ? 'full' : 'summary'
-		} satisfies FilterAlertsParams;
+		};
+	};
+
+	const loadAlerts = async (next: QueryState) => {
+		// The board scopes and pages its own query (unassigned-only,
+		// terminal statuses excluded, every page up front), so the list
+		// request would be dead weight while it is on screen.
+		if (next.view === 'board') {
+			status = 'ready';
+			return;
+		}
+
+		status = 'loading';
+
+		const params = toListParams(next);
+
+		// Every way the search can change ends up here — the filter panel,
+		// the search bar, a saved filter, the browser's back button.
+		if (searchSelection && searchSelection.key !== alertSearchKey(params)) {
+			clearSelection();
+		}
 
 		try {
 			// The split view's queue lists a cluster as one entry with its
@@ -819,21 +851,171 @@
 		return null;
 	};
 
-	const getSelectedAlertIds = (): number[] =>
-		resolveSelectedAlertIds(alerts.list.ids, selected, selectedAll);
+	const searchSelectionIds = $derived(searchSelection?.alerts.map((alert) => alert.alert_id) ?? []);
+	const searchSelectionScope = $derived(new Set(searchSelectionIds));
+	const searchSelectionById = $derived(
+		new Map<number, AlertRef>(searchSelection?.alerts.map((alert) => [alert.alert_id, alert]))
+	);
+
+	const isSelected = (id: number): boolean => isAlertSelected(id, selected, searchSelectionScope);
+
+	// Derived rather than resolved on each call: a selected search can run
+	// to thousands of alerts, and the template asks for these several times.
+	const selectedAlertIds = $derived(resolveSelectedAlertIds(searchSelectionIds, selected));
+
+	const getSelectedAlertIds = (): number[] => selectedAlertIds;
 
 	const getSelectedCount = (): number => getSelectedAlertIds().length;
 
 	/**
 	 * The selected alerts themselves, for actions that need more than an id —
-	 * closing reads each one's tags so it can keep them. Falls back to the
-	 * context cache for ids selected via "whole page" that are no longer in
-	 * `alertsData`, and drops any that resolve to nothing.
+	 * closing reads each one's tags so it can keep them. For the ones no
+	 * longer on screen, falls back to the context cache, then to what a
+	 * selected search recorded of them; drops any that resolve to nothing.
 	 */
-	const getSelectedAlerts = (): Alert[] =>
+	const getSelectedAlerts = (): ClosableAlert[] =>
 		getSelectedAlertIds()
-			.map((id) => getAlertFromPage(id) ?? alerts.byId[id] ?? null)
-			.filter((alert): alert is Alert => alert !== null);
+			.map(
+				(id): ClosableAlert | null =>
+					getAlertFromPage(id) ?? alerts.byId[id] ?? searchSelectionById.get(id) ?? null
+			)
+			.filter((alert): alert is ClosableAlert => alert !== null);
+
+	const pageAlertIds = $derived(alertsData.data.map((alert) => alert.alert_id));
+
+	// The split view reads the rows' state off a plain map.
+	const pageSelection = $derived(
+		Object.fromEntries(pageAlertIds.map((id) => [id, isSelected(id)]))
+	);
+
+	const matchingTotal = $derived(typeof alertsData.total === 'number' ? alertsData.total : 0);
+
+	// Offered once the whole page is ticked and the search reaches past it.
+	const canSelectWholeSearch = $derived(
+		searchSelection === null &&
+			pageAlertIds.length > 0 &&
+			pageAlertIds.every((id) => isSelected(id)) &&
+			matchingTotal > pageAlertIds.length
+	);
+
+	const showSelectionScope = $derived(
+		bulkProgress !== null || searchSelection !== null || selectingSearch || canSelectWholeSearch
+	);
+
+	// The bulk actions wait for the selection to settle, and for each other.
+	const bulkBusy = $derived(bulkProgress !== null || selectingSearch);
+
+	// Bumped whenever the selection is thrown away, so that a search still
+	// being gathered when that happens does not bring it back.
+	let selectionEpoch = 0;
+
+	const clearSelection = () => {
+		selectionEpoch += 1;
+		selected = {};
+		searchSelection = null;
+	};
+
+	const cancelSelect = () => {
+		selecting = false;
+		clearSelection();
+	};
+
+	/**
+	 * Makes the one alert the whole selection, for the row actions whose
+	 * dialog works on the first selected alert (edit, history) or on all
+	 * of them (delete) but are meant for that row alone.
+	 */
+	const selectOnly = (id: number) => {
+		clearSelection();
+		selected = { [id]: true };
+	};
+
+	/** Ticks every alert of the page, on top of whatever is already selected. */
+	const selectPage = () => {
+		selecting = true;
+		selected = { ...selected, ...Object.fromEntries(pageAlertIds.map((id) => [id, true])) };
+	};
+
+	const selectWholeSearch = async () => {
+		if (selectingSearch) return;
+
+		const params = toListParams(query);
+		const key = alertSearchKey(params);
+		const epoch = selectionEpoch;
+
+		selectingSearch = true;
+
+		try {
+			const matching = await alerts.listAllMatching(params);
+
+			if (epoch !== selectionEpoch || alertSearchKey(toListParams(query)) !== key) return;
+
+			if (!matching) {
+				toast({
+					title: 'Failed to select every alert matching this search',
+					description: 'The selection still only holds what was ticked.',
+					variant: 'destructive'
+				});
+				return;
+			}
+
+			selecting = true;
+			searchSelection = { key, alerts: matching };
+		} finally {
+			selectingSearch = false;
+		}
+	};
+
+	/**
+	 * Runs a bulk action with its progress on screen; `action` calls `step`
+	 * once per alert it is done with, and closes whatever dialog it was
+	 * confirmed from. Resolves to `null` without running anything — and
+	 * so with that dialog still open — while another one is still going.
+	 */
+	const runBulk = async <T,>(
+		total: number,
+		action: (step: () => void) => Promise<T>
+	): Promise<T | null> => {
+		if (bulkProgress) {
+			toast({
+				title: 'Another bulk action is still running',
+				description: 'Try again once it is done.',
+				variant: 'destructive'
+			});
+			return null;
+		}
+
+		bulkProgress = { done: 0, total };
+
+		try {
+			return await action(() => {
+				if (bulkProgress) bulkProgress.done += 1;
+			});
+		} finally {
+			bulkProgress = null;
+		}
+	};
+
+	/** `updateAlert`, calling `step` once each update has settled. */
+	const countingUpdates =
+		(step: () => void) =>
+		async (alert_id: number, changes: UpdateAlertBody): Promise<Alert | null> => {
+			try {
+				return await updateAlert(alert_id, changes);
+			} finally {
+				step();
+			}
+		};
+
+	const toastBulkFailures = (action: string, failed: number, total: number) => {
+		if (failed === 0) return;
+
+		toast({
+			title: `Failed to ${action} ${failed} of ${total} alert${total === 1 ? '' : 's'}`,
+			description: 'The others went through.',
+			variant: 'destructive'
+		});
+	};
 
 	const applySavedFilter = async (id: number) => {
 		const saved = await alerts.getSavedFilter(id);
@@ -935,12 +1117,6 @@
 		reassignOwnerId = '';
 	};
 
-	const cancelSelect = () => {
-		selecting = false;
-		selectedAll = false;
-		selected = {};
-	};
-
 	const updateAlert = async (alert_id: number, changes: UpdateAlertBody): Promise<Alert | null> => {
 		const updated = await alerts.patch(alert_id, changes);
 
@@ -984,7 +1160,11 @@
 	};
 
 	const confirmReassign = async () => {
-		if (!reassignAlert) return;
+		// Opened from the bulk bar with several alerts selected.
+		if (!reassignAlert) {
+			await reassignSelected();
+			return;
+		}
 
 		const updated = await reassignAlertOwner({ updateAlert }, reassignAlert.alert_id, {
 			ownerId: reassignOwnerId
@@ -1025,21 +1205,95 @@
 		await assignToCurrentUser(alert);
 	};
 
-	const setStatus = async (alert_status_id: number) => {
-		const updates = await Promise.all(
-			getSelectedAlertIds().map((alert_id) => updateAlert(alert_id, { alert_status_id }))
+	const assignSelectedToCurrentUser = async () => {
+		const alertIds = getSelectedAlertIds();
+
+		const updates = await runBulk(alertIds.length, (step) =>
+			assignAlertsToOwner({ updateAlert: countingUpdates(step) }, alertIds, $current_user?.id)
 		);
 
-		if (updates.some((updated) => !updated)) {
+		if (!updates) return;
+
+		const failed = updates.filter((updated) => !updated).length;
+
+		if (failed > 0) {
 			await refreshAlerts();
 		}
 
+		toastBulkFailures('assign', failed, alertIds.length);
 		cancelSelect();
+	};
+
+	const reassignSelected = async () => {
+		const alertIds = getSelectedAlertIds();
+		const ownerId = reassignOwnerId;
+
+		const updates = await runBulk(alertIds.length, (step) => {
+			closeReassignDialog();
+
+			return reassignAlertsOwner({ updateAlert: countingUpdates(step) }, alertIds, { ownerId });
+		});
+
+		if (!updates) return;
+
+		const failed = updates.filter((updated) => !updated).length;
+
+		if (failed > 0) {
+			await refreshAlerts();
+		}
+
+		toastBulkFailures('assign', failed, alertIds.length);
+		cancelSelect();
+	};
+
+	const setStatus = async (alert_status_id: number) => {
+		const alertIds = getSelectedAlertIds();
+
+		const updates = await runBulk(alertIds.length, (step) => {
+			const update = countingUpdates(step);
+
+			return mapWithConcurrency(alertIds, BULK_REQUEST_CONCURRENCY, (alert_id) =>
+				update(alert_id, { alert_status_id })
+			);
+		});
+
+		if (!updates) return;
+
+		const failed = updates.filter((updated) => !updated).length;
+
+		if (failed > 0) {
+			await refreshAlerts();
+		}
+
+		toastBulkFailures('update', failed, alertIds.length);
+		cancelSelect();
+	};
+
+	/**
+	 * Sets the status of the one alert, leaving the selection alone: rows
+	 * that act on themselves must not sweep up what else is ticked —
+	 * possibly a whole search — nor throw that selection away.
+	 */
+	const setAlertStatus = async (alert: Alert, alert_status_id: number) => {
+		const updated = await updateAlert(alert.alert_id, { alert_status_id });
+
+		if (!updated) {
+			await refreshAlerts();
+		}
 	};
 
 	const confirmMergeAlerts = async (mergeAlertPayload: MergeAlertPayload) => {
 		const selectedIds = getSelectedAlertIds();
-		const { merged, failed } = await mergeAlerts({ alerts, cases }, selectedIds, mergeAlertPayload);
+
+		const result = await runBulk(selectedIds.length, (step) => {
+			showMerge = false;
+
+			return mergeAlerts({ alerts, cases }, selectedIds, mergeAlertPayload, step);
+		});
+
+		if (!result) return;
+
+		const { merged, failed } = result;
 
 		if (merged.length > 0) {
 			await refreshAlerts();
@@ -1061,21 +1315,45 @@
 			});
 		}
 
-		showMerge = false;
-
 		cancelSelect();
 	};
 
 	const closeWithNote = async (changes: UpdateAlertBody) => {
-		const updates = await closeAlerts({ updateAlert }, getSelectedAlerts(), alertStatuses, changes);
+		const selectedAlerts = getSelectedAlerts();
 
-		if (updates.some((updated) => !updated)) {
+		const updates = await runBulk(selectedAlerts.length, (step) => {
+			showClose = false;
+
+			return closeAlerts(
+				{ updateAlert: countingUpdates(step) },
+				selectedAlerts,
+				alertStatuses,
+				changes
+			);
+		});
+
+		if (!updates) return;
+
+		const failed = updates.filter((updated) => !updated).length;
+
+		if (failed > 0) {
 			await refreshAlerts();
 		}
 
-		showClose = false;
-
+		toastBulkFailures('close', failed, selectedAlerts.length);
 		cancelSelect();
+	};
+
+	/**
+	 * The card's quick close: this alert alone, as there is no dialog to
+	 * say how many alerts a selection would have taken with it.
+	 */
+	const closeAlert = async (alert: Alert) => {
+		const [updated] = await closeAlerts({ updateAlert }, [alert], alertStatuses, {});
+
+		if (!updated) {
+			await refreshAlerts();
+		}
 	};
 
 	const unlinkCase = async (case_id: number) => {
@@ -1088,6 +1366,14 @@
 		cancelSelect();
 	};
 
+	// Spelled out in the confirmation: a selection can reach well past the
+	// rows on screen.
+	const deleteTargetLabel = (): string => {
+		const count = getSelectedCount();
+
+		return count === 1 ? 'this alert' : `these ${count.toLocaleString()} alerts`;
+	};
+
 	const deleteSelected = async () => {
 		const alertIds = getSelectedAlertIds();
 
@@ -1096,27 +1382,53 @@
 			return;
 		}
 
-		const results = await Promise.all(alertIds.map((alertId) => alerts.remove(alertId)));
+		const onPage = new Set(pageAlertIds);
+
+		const results = await runBulk(alertIds.length, (step) => {
+			showConfirmDelete = false;
+
+			return mapWithConcurrency(alertIds, BULK_REQUEST_CONCURRENCY, async (alertId) => {
+				try {
+					return await alerts.remove(alertId);
+				} finally {
+					step();
+				}
+			});
+		});
+
+		if (!results) return;
+
 		const deletedIds = alertIds.filter((_, index) => results[index]);
 
 		if (deletedIds.length) {
 			applyRemovedAlerts(deletedIds);
 		}
 
-		showConfirmDelete = false;
 		cancelSelect();
 
-		if (alertsData.data.length === 0 && query.page > 1) {
-			await commitQuery({
-				...query,
-				page: query.page - 1
-			});
+		toastBulkFailures('delete', alertIds.length - deletedIds.length, alertIds.length);
+
+		if (deletedIds.length === alertIds.length && deletedIds.every((id) => onPage.has(id))) {
+			if (alertsData.data.length === 0 && query.page > 1) {
+				await commitQuery({
+					...query,
+					page: query.page - 1
+				});
+			}
 
 			return;
 		}
 
-		if (deletedIds.length !== alertIds.length) {
-			await refreshAlerts();
+		// Alerts gone from other pages move the rest of the search up, so
+		// this page is read again — and given up for the last one if the
+		// search no longer reaches it.
+		await refreshAlerts();
+
+		if (alertsData.data.length === 0 && query.page > 1) {
+			await commitQuery({
+				...query,
+				page: Math.max(1, Math.min(query.page - 1, alertsData.last_page ?? 1))
+			});
 		}
 	};
 
@@ -1282,6 +1594,7 @@
 	<Button
 		variant="outline"
 		size="xs"
+		disabled={bulkBusy}
 		onclick={() => {
 			mergeMode = 'new';
 			showMerge = true;
@@ -1291,6 +1604,7 @@
 	<Button
 		variant="outline"
 		size="xs"
+		disabled={bulkBusy}
 		onclick={() => {
 			mergeMode = 'existing';
 			showMerge = true;
@@ -1303,9 +1617,9 @@
 		  nested inside the one the trigger renders — the parser splits that
 		  pair into siblings and the menu loses its anchor.
 		-->
-		<DropdownMenuTrigger>
+		<DropdownMenuTrigger disabled={bulkBusy}>
 			{#snippet child({ props })}
-				<Button {...props} variant="outline" size="xs">
+				<Button {...props} variant="outline" size="xs" disabled={bulkBusy}>
 					Assign
 					<ChevronDownIcon size="14" />
 				</Button>
@@ -1313,22 +1627,7 @@
 		</DropdownMenuTrigger>
 
 		<DropdownMenuContent align="end">
-			<DropdownMenuItem
-				onclick={async () => {
-					const updates = await Promise.all(
-						getSelectedAlertIds()
-							.map((alertId) => getAlertFromPage(alertId))
-							.filter((alert): alert is Alert => alert !== null)
-							.map((alert) => assignToCurrentUser(alert))
-					);
-
-					if (updates.length === 0) {
-						await refreshAlerts();
-					}
-
-					cancelSelect();
-				}}>Assign to me</DropdownMenuItem
-			>
+			<DropdownMenuItem onclick={assignSelectedToCurrentUser}>Assign to me</DropdownMenuItem>
 
 			<DropdownMenuItem
 				onclick={() =>
@@ -1342,9 +1641,9 @@
 	</DropdownMenu>
 
 	<DropdownMenu>
-		<DropdownMenuTrigger>
+		<DropdownMenuTrigger disabled={bulkBusy}>
 			{#snippet child({ props })}
-				<Button {...props} variant="outline" size="xs">
+				<Button {...props} variant="outline" size="xs" disabled={bulkBusy}>
 					Set status
 					<ChevronDownIcon size="14" />
 				</Button>
@@ -1365,16 +1664,58 @@
 		hookType="alert"
 		targets={getSelectedAlertIds()}
 		options={alertHooks.options}
+		disabled={bulkBusy}
 		onDone={cancelSelect}
 		align="end"
 	/>
 
-	<Button variant="destructive" size="xs" onclick={() => (showClose = true)}>Close with note</Button
+	<Button variant="destructive" size="xs" disabled={bulkBusy} onclick={() => (showClose = true)}
+		>Close with note</Button
 	>
 
-	<Button variant="destructive" size="xs" onclick={() => (showConfirmDelete = true)}
-		><TrashIcon /> Delete</Button
+	<Button
+		variant="destructive"
+		size="xs"
+		disabled={bulkBusy}
+		onclick={() => (showConfirmDelete = true)}><TrashIcon /> Delete</Button
 	>
+{/snippet}
+
+<!--
+  What the selection reaches, under the bulk actions in both views: the
+  offer to carry a fully ticked page over to every alert the search
+  matches, then that selection itself, and the progress of a bulk
+  action while one runs. A selected search is a snapshot taken when the
+  offer is accepted; it is dropped as soon as the search changes.
+-->
+{#snippet selectionScope()}
+	<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+		{#if bulkProgress}
+			<span>
+				Working on {bulkProgress.done.toLocaleString()} of {bulkProgress.total.toLocaleString()} alerts…
+			</span>
+		{:else if selectingSearch}
+			<span>Selecting all {matchingTotal.toLocaleString()} alerts matching this search…</span>
+		{:else if searchSelection}
+			{@const count = getSelectedCount()}
+			<span>
+				{#if count === searchSelection.alerts.length}
+					All {count.toLocaleString()} alerts matching this search are selected.
+				{:else}
+					{count.toLocaleString()} of the {searchSelection.alerts.length.toLocaleString()} alerts matching
+					this search are selected.
+				{/if}
+			</span>
+			<Button variant="link" size="xs" class="h-auto p-0" onclick={clearSelection}
+				>Clear selection</Button
+			>
+		{:else if canSelectWholeSearch}
+			<span>All {pageAlertIds.length.toLocaleString()} alerts on this page are selected.</span>
+			<Button variant="link" size="xs" class="h-auto p-0" onclick={selectWholeSearch}
+				>Select all {matchingTotal.toLocaleString()} alerts matching this search</Button
+			>
+		{/if}
+	</div>
 {/snippet}
 
 <!--
@@ -1453,15 +1794,7 @@
 				{#if selecting}
 					<Button variant="outline" size="xs" onclick={cancelSelect}>Cancel</Button>
 
-					<Button
-						variant="outline"
-						size="xs"
-						onclick={() => {
-							// The split view reads each alert's own flag
-							selectedAll = true;
-							selected = Object.fromEntries(alertsData.data.map((alert) => [alert.alert_id, true]));
-						}}>Select All</Button
-					>
+					<Button variant="outline" size="xs" onclick={selectPage}>Select All</Button>
 				{:else}
 					<Button variant="outline" size="xs" onclick={() => (selecting = true)}>Select</Button>
 				{/if}
@@ -1647,7 +1980,9 @@
 				total={groupTotal}
 				page={query.page}
 				perPage={query.per_page}
-				{selected}
+				selected={pageSelection}
+				selectionTotal={getSelectedCount()}
+				selectionScope={showSelectionScope ? selectionScope : undefined}
 				{selecting}
 				sort={activeSort}
 				shortcutsEnabled={!showMerge &&
@@ -1668,10 +2003,7 @@
 					for (const alertId of alertIds) next[alertId] = checked;
 					selected = next;
 				}}
-				onSelectAll={(checked) => {
-					selectedAll = checked;
-					selected = Object.fromEntries(alertsData.data.map((alert) => [alert.alert_id, checked]));
-				}}
+				onSelectAll={(checked) => (checked ? selectPage() : clearSelection())}
 				onEscalate={(alert) => {
 					selected = { ...selected, [alert.alert_id]: true };
 					mergeMode = 'new';
@@ -1686,35 +2018,22 @@
 					selected = { ...selected, [alert.alert_id]: true };
 					showClose = true;
 				}}
-				onSetStatus={async (alert, alert_status_id) => {
-					// Writes straight to the one alert rather than going through
-					// `setStatus`, which works off the selection and clears it
-					// afterwards: the split view keeps a checkbox on every row, so
-					// "set the status of the alert I am reading" must neither sweep
-					// up what else is ticked nor throw the selection away.
-					const updated = await updateAlert(alert.alert_id, { alert_status_id });
-
-					if (!updated) {
-						await refreshAlerts();
-					}
-				}}
+				onSetStatus={setAlertStatus}
 				onEdit={(alert) => {
 					// Replaces the selection rather than extending it, like
 					// Delete below: the edit dialog writes to whichever alert is
 					// first in the selection, so "edit this one" must not depend
 					// on what else happens to be ticked in the queue.
-					selectedAll = false;
-					selected = { [alert.alert_id]: true };
+					selectOnly(alert.alert_id);
 					showAlertEdit = true;
 				}}
 				onDelete={(alert) => {
 					// Replaces the selection instead of extending it, unlike the
 					// other single-alert actions here. The split view keeps a
 					// checkbox on every row, so "delete this alert" must not sweep
-					// up whatever else is ticked in the queue — and `selectedAll`
-					// would widen it to the entire page.
-					selectedAll = false;
-					selected = { [alert.alert_id]: true };
+					// up whatever else is ticked in the queue — a whole search,
+					// possibly.
+					selectOnly(alert.alert_id);
 					showConfirmDelete = true;
 				}}
 				onCommentsChanged={async (alert) => {
@@ -1765,7 +2084,13 @@
 				{@render filterChips()}
 
 				{#if query.view === 'list' && getSelectedCount() > 0}
-					<div class="flex flex-wrap gap-2">{@render bulkActions()}</div>
+					<div class="flex flex-col gap-2">
+						<div class="flex flex-wrap gap-2">{@render bulkActions()}</div>
+
+						{#if showSelectionScope}
+							{@render selectionScope()}
+						{/if}
+					</div>
 				{/if}
 			</div>
 
@@ -1804,7 +2129,7 @@
 								<li class="flex min-w-0 items-center gap-4">
 									{#if selecting}
 										<Checkbox
-											checked={selected[alert.alert_id] ?? selectedAll}
+											checked={isSelected(alert.alert_id)}
 											onCheckedChange={(v) => (selected = { ...selected, [alert.alert_id]: v })}
 										/>
 									{/if}
@@ -1817,17 +2142,15 @@
 										onAssign={() => assign(alert)}
 										onAssignToCurrentUser={() => assignToCurrentUser(alert)}
 										onUnassign={() => unassign(alert)}
-										onSetStatus={(status) => {
-											selected = { ...selected, [alert.alert_id]: true };
-
-											setStatus(status);
-										}}
+										onSetStatus={(status) => setAlertStatus(alert, status)}
 										onShowEdit={() => {
-											selected = { ...selected, [alert.alert_id]: true };
+											// The card's own alert, not the first of the
+											// selection — see the split view's `onEdit`.
+											selectOnly(alert.alert_id);
 											showAlertEdit = true;
 										}}
 										onShowHistory={() => {
-											selected = { ...selected, [alert.alert_id]: true };
+											selectOnly(alert.alert_id);
 											showAlertHistory = true;
 										}}
 										onShowComments={() => {
@@ -1854,20 +2177,21 @@
 											showMerge = true;
 										}}
 										onShowClose={(withNote: boolean) => {
-											selected = { ...selected, [alert.alert_id]: true };
-
-											if (withNote) {
-												showClose = true;
-											} else {
-												closeWithNote({});
+											if (!withNote) {
+												void closeAlert(alert);
+												return;
 											}
+
+											// The dialog spells out how many alerts it closes.
+											selected = { ...selected, [alert.alert_id]: true };
+											showClose = true;
 										}}
 										onUnlinkCase={(case_id: number) => {
-											selected = { ...selected, [alert.alert_id]: true };
+											selectOnly(alert.alert_id);
 											unlinkCase(case_id);
 										}}
 										onDelete={() => {
-											selected = { ...selected, [alert.alert_id]: true };
+											selectOnly(alert.alert_id);
 											showConfirmDelete = true;
 										}}
 									/>
@@ -1896,16 +2220,21 @@
 	{/if}
 </div>
 
-{#if selectedAlert}
-	<AlertsMergeDialog
-		bind:open={showMerge}
-		defaultMode={mergeMode}
-		selectedAlertIds={getSelectedAlertIds()}
-		selectedAlert={getSelectedAlertIds().length === 1 ? selectedAlert : undefined}
-		onConfirm={confirmMergeAlerts}
-		onClose={cancelSelect}
-	/>
+<!--
+	Outside the `selectedAlert` block: a selected search can start on an
+	alert that is on no page loaded so far, so there may be no first
+	alert to show — merging only needs the ids.
+-->
+<AlertsMergeDialog
+	bind:open={showMerge}
+	defaultMode={mergeMode}
+	selectedAlertIds={getSelectedAlertIds()}
+	selectedAlert={getSelectedAlertIds().length === 1 ? (selectedAlert ?? undefined) : undefined}
+	onConfirm={confirmMergeAlerts}
+	onClose={cancelSelect}
+/>
 
+{#if selectedAlert}
 	<AlertHistoryDialog bind:open={showAlertHistory} onClose={cancelSelect} alert={selectedAlert} />
 
 	<AlertEditDialog
@@ -1952,7 +2281,7 @@
 <ConfirmationDialog
 	bind:open={showConfirmDelete}
 	title="Are you sure?"
-	message="You are about to delete this forever. This cannot be reverted. All associated data will be deleted."
+	message={`You are about to delete ${deleteTargetLabel()} forever. This cannot be reverted. All associated data will be deleted.`}
 	onConfirm={deleteSelected}
 	onCancel={() => (showConfirmDelete = false)}
 />

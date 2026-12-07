@@ -43,9 +43,12 @@
 
 	const isBulk = $derived(selectedAlerts.length > 1);
 
-	const getTitle = () => `Close ${isBulk ? 'multiple alerts' : 'alert'}`;
+	// The count is spelled out because a selection can reach well past the
+	// rows on screen — a whole search, with some of it on other pages.
+	const getTitle = () =>
+		isBulk ? `Close ${selectedAlerts.length.toLocaleString()} alerts` : 'Close alert';
 
-	const getConfirmLabel = () => `Close alert${isBulk ? 's' : ''}`;
+	const getConfirmLabel = () => getTitle();
 
 	const resetForm = () => {
 		resolutionStatusId =

@@ -98,15 +98,29 @@ const getAssetsImportList = (alert: ImportableAlert, selected?: string[]) =>
 		selected
 	);
 
+/**
+ * Merges the alerts one after the other — into `payload.target_case_id`,
+ * or into the case escalating the first of them creates. `onAlertDone`
+ * is called once per alert, merged or not, for a progress count.
+ */
 export const mergeAlerts = async (
 	{ alerts, cases }: MergeAlertsDeps,
 	alertIds: AlertIdentifier[],
-	payload: MergeAlertPayload
+	payload: MergeAlertPayload,
+	onAlertDone?: () => void
 ): Promise<MergeAlertsResult> => {
 	const merged: AlertIdentifier[] = [];
 	const failed: AlertIdentifier[] = [];
 
 	const mergeInto = async (targetCaseId: number, alertId: AlertIdentifier) => {
+		try {
+			await mergeOneInto(targetCaseId, alertId);
+		} finally {
+			onAlertDone?.();
+		}
+	};
+
+	const mergeOneInto = async (targetCaseId: number, alertId: AlertIdentifier) => {
 		const alert = await alerts.get(alertId);
 
 		if (!alert) {
@@ -155,6 +169,7 @@ export const mergeAlerts = async (
 
 		if (!alert) {
 			failed.push(alertId);
+			onAlertDone?.();
 			continue;
 		}
 
@@ -166,6 +181,8 @@ export const mergeAlerts = async (
 			iocs_import_list: getIocsImportList(alert, payload.iocs_import_list),
 			assets_import_list: getAssetsImportList(alert, payload.assets_import_list)
 		});
+
+		onAlertDone?.();
 
 		if (!escalated) {
 			failed.push(alertId);

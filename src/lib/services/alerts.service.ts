@@ -69,6 +69,12 @@ export interface FilterAlertsParams {
 	 * `'full'`, lists them all.
 	 */
 	observables?: 'full' | 'summary';
+	/**
+	 * Comma-separated alert fields to dump, e.g. `'alert_id,alert_tags'`;
+	 * every field when absent. For callers that only need a handful of
+	 * columns over many alerts.
+	 */
+	fields?: string;
 }
 
 /** One searchable alias, as `GET /api/v2/alerts/search-schema` describes it. */

@@ -130,6 +130,18 @@
 		 * view uses, so the two views can never drift apart.
 		 */
 		selectionBar?: import('svelte').Snippet;
+		/**
+		 * How many alerts the selection holds when it reaches past this
+		 * page — every alert matching the search, say. The bar counts the
+		 * ticked rows of the page without it.
+		 */
+		selectionTotal?: number;
+		/**
+		 * Optional line under the bulk actions on what the selection
+		 * reaches — the offer to select the whole search, and the progress
+		 * of a bulk action.
+		 */
+		selectionScope?: import('svelte').Snippet;
 		/** Whether the filter panel is currently open (used to toggle the button label). */
 		filterPanelOpen?: boolean;
 		/** Called when the user clicks the "+ Filter" button. */
@@ -204,6 +216,8 @@
 		queueCounts,
 		filterBar,
 		selectionBar,
+		selectionTotal,
+		selectionScope,
 		filterPanelOpen = false,
 		onOpenFilters,
 		shortcutsEnabled = true,
@@ -482,9 +496,13 @@
 		);
 	};
 
-	// Drives the selection bar. Counted over the page rather than over
-	// `selected`, whose keys can outlive the alerts they came from.
+	// Counted over the page rather than over `selected`, whose keys can
+	// outlive the alerts they came from.
 	const selectedCount = $derived(alerts.filter((a) => selected[a.alert_id] === true).length);
+
+	// Drives the selection bar: the page's own count unless the page said
+	// the selection reaches further.
+	const selectionCount = $derived(selectionTotal ?? selectedCount);
 
 	// Keep the cursor on a row that still exists after a refresh / page
 	// change, but never yank it off a row the analyst deliberately moved to.
@@ -1076,15 +1094,19 @@
 			</div>
 		</div>
 
-		{#if selectionBar && selectedCount > 0}
+		{#if selectionBar && selectionCount > 0}
 			<div class="selection-bar">
 				<span class="selection-count"
-					>{selectedCount} selected{#if allSelected}&nbsp;· whole page{/if}</span
+					>{selectionCount.toLocaleString()} selected{#if allSelected && selectionCount === selectedCount}&nbsp;·
+						whole page{/if}</span
 				>
 				<button type="button" class="selection-clear" onclick={() => onSelectAll(false)}
 					>Clear</button
 				>
 				<div class="selection-actions">{@render selectionBar()}</div>
+				{#if selectionScope}
+					<div class="selection-scope">{@render selectionScope()}</div>
+				{/if}
 			</div>
 		{/if}
 
@@ -2648,6 +2670,10 @@
 		align-items: center;
 		gap: 6px;
 		flex-wrap: wrap;
+	}
+	/* A line of its own under the count and the actions. */
+	.selection-scope {
+		flex-basis: 100%;
 	}
 
 	.queue-scroll {

@@ -20,6 +20,7 @@
 	import type { Case } from '$lib/types/resources/case';
 	import type { Paginated } from '$lib/services/api.service';
 	import { CheckIcon, SearchIcon } from 'lucide-svelte';
+	import { BULK_REQUEST_CONCURRENCY, mapWithConcurrency } from '$lib/utils/concurrency';
 	import { groupImportableObservables, type ImportGroup } from '../helpers/alerts-merge';
 
 	export type MergeMode = 'new' | 'existing';
@@ -172,7 +173,9 @@
 		importGroups = { iocs: [], assets: [] };
 		selectedImportKeys = { iocs: [], assets: [] };
 		try {
-			const responses = await Promise.all(alertIds.map((id) => AlertService.get(id)));
+			const responses = await mapWithConcurrency(alertIds, BULK_REQUEST_CONCURRENCY, (id) =>
+				AlertService.get(id)
+			);
 			if (seq !== importSeq) return;
 			const loaded = responses
 				.map((res) => (res.ok ? res.data : null))

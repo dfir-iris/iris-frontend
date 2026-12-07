@@ -164,6 +164,27 @@ describe('mergeAlerts escalating to a new case', () => {
 	});
 });
 
+describe('mergeAlerts progress', () => {
+	it('counts every alert once, merged or not', async () => {
+		const onAlertDone = vi.fn();
+		alerts.get.mockImplementation(async (id: number) => (id === 2 ? null : alertFixture(id)));
+		alerts.merge.mockImplementation(async (id: number) => (id === 3 ? null : { case_id: 42 }));
+
+		await mergeAlerts(deps(), [1, 2, 3, 4], payloadFor(null), onAlertDone);
+
+		expect(onAlertDone).toHaveBeenCalledTimes(4);
+	});
+
+	it('counts an alert whose escalation failed', async () => {
+		const onAlertDone = vi.fn();
+		alerts.escalate.mockResolvedValue(null);
+
+		await mergeAlerts(deps(), [1, 2], payloadFor(null), onAlertDone);
+
+		expect(onAlertDone).toHaveBeenCalledTimes(2);
+	});
+});
+
 describe('groupImportableObservables', () => {
 	const ioc = (uuid: string, value: string, typeId = 1) => ({
 		ioc_uuid: uuid,

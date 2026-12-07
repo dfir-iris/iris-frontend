@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { reassignAlertOwner, unassignAlert, UNASSIGNED_OWNER_VALUE } from '../alerts-assign';
+import {
+	reassignAlertOwner,
+	reassignAlertsOwner,
+	unassignAlert,
+	UNASSIGNED_OWNER_VALUE
+} from '../alerts-assign';
 import type { AlertIdentifier, UpdateAlertBody } from '$lib/services/alerts.service';
 import type { Alert } from '$lib/types/resources/alert';
 
@@ -34,5 +39,26 @@ describe('reassignAlertOwner', () => {
 		await reassignAlertOwner(deps, 7, { ownerId: UNASSIGNED_OWNER_VALUE });
 
 		expect(deps.updateAlert).toHaveBeenCalledWith(7, { alert_owner_id: null });
+	});
+});
+
+describe('reassignAlertsOwner', () => {
+	it('gives every alert the picked user', async () => {
+		const deps = makeDeps();
+
+		const updates = await reassignAlertsOwner(deps, [7, 8, 9], { ownerId: '42' });
+
+		expect(updates.map((alert) => alert?.alert_id)).toEqual([7, 8, 9]);
+		expect(deps.updateAlert).toHaveBeenCalledTimes(3);
+		expect(deps.updateAlert).toHaveBeenCalledWith(8, { alert_owner_id: 42 });
+	});
+
+	it('unassigns every alert when "Unassigned" is picked', async () => {
+		const deps = makeDeps();
+
+		await reassignAlertsOwner(deps, [7, 8], { ownerId: UNASSIGNED_OWNER_VALUE });
+
+		expect(deps.updateAlert).toHaveBeenCalledWith(7, { alert_owner_id: null });
+		expect(deps.updateAlert).toHaveBeenCalledWith(8, { alert_owner_id: null });
 	});
 });
