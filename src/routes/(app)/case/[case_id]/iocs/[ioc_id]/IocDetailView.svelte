@@ -392,7 +392,7 @@
 						</TabsContent>
 
 						<TabsContent value="comments" class="mt-0 p-4">
-							<CommentsTab {ioc} onRefresh={() => loadComments()} />
+							<CommentsTab {ioc} {caseId} onRefresh={() => loadComments()} />
 						</TabsContent>
 
 						{#if hasCustomAttributes.ioc === true}

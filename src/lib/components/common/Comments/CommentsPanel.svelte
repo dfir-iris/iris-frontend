@@ -11,6 +11,7 @@
 -->
 <script lang="ts">
 	import { getContext } from 'svelte';
+	import { page } from '$app/state';
 	import { XIcon, RefreshCwIcon, MessageSquareIcon } from 'lucide-svelte';
 	import {
 		COMMENTS_PANEL_CTX,
@@ -23,6 +24,11 @@
 
 	let thread = $state<CommentsThread | null>(null);
 	let loading = $state(false);
+
+	// The case the commented object belongs to, which stores the images
+	// pasted into a comment. None on the alerts pages, which host the
+	// panel too.
+	const caseId = $derived(Number(page.params.case_id) || null);
 
 	// Escape-to-close
 	$effect(() => {
@@ -77,6 +83,7 @@
 			bind:this={thread}
 			bind:loading
 			entity={panel.state.entity}
+			{caseId}
 			class="min-h-0 flex-1"
 		/>
 	</div>

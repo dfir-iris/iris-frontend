@@ -116,7 +116,12 @@
 		warRoomNoteId?: number | string | null;
 		warRoomId?: number | string | null;
 		sitrepId?: number | string | null;
-		collabMode?: 'case' | 'note' | 'war-room-note' | 'war-room-summary' | 'sitrep';
+		/**
+		 * 'none' is a plain editor that still gets the case's image uploads
+		 * and mentions from `caseId`, which alone would open the case
+		 * summary's shared document.
+		 */
+		collabMode?: 'none' | 'case' | 'note' | 'war-room-note' | 'war-room-summary' | 'sitrep';
 		savedAt?: number;
 		onRemoteSave?: (content: string) => void;
 		onRemoteChange?: (user: string) => void;
@@ -212,31 +217,34 @@
 	//   * 'war-room-note'    → `war-room-note:<warRoomNoteId>`
 	//   * 'war-room-summary' → `war-room-summary:<warRoomId>`
 	//   * 'sitrep'           → `sitrep:<sitrepId>`
+	//   * 'none'             → no doc
 	// The mode inference falls back to case-summary when nothing more
 	// specific is supplied — the same behaviour as before phase 2.
 	const mode = $derived(
 		collabMode ?? (warRoomNoteId ? 'war-room-note' : sitrepId ? 'sitrep' : noteId ? 'note' : 'case')
 	);
 	const docName = $derived(
-		mode === 'note'
-			? noteId
-				? `note:${noteId}`
-				: null
-			: mode === 'war-room-note'
-				? warRoomNoteId
-					? `war-room-note:${warRoomNoteId}`
+		mode === 'none'
+			? null
+			: mode === 'note'
+				? noteId
+					? `note:${noteId}`
 					: null
-				: mode === 'war-room-summary'
-					? warRoomId
-						? `war-room-summary:${warRoomId}`
+				: mode === 'war-room-note'
+					? warRoomNoteId
+						? `war-room-note:${warRoomNoteId}`
 						: null
-					: mode === 'sitrep'
-						? sitrepId
-							? `sitrep:${sitrepId}`
+					: mode === 'war-room-summary'
+						? warRoomId
+							? `war-room-summary:${warRoomId}`
 							: null
-						: caseId
-							? `case-summary:${caseId}`
-							: null
+						: mode === 'sitrep'
+							? sitrepId
+								? `sitrep:${sitrepId}`
+								: null
+							: caseId
+								? `case-summary:${caseId}`
+								: null
 	);
 
 	// What the view mode shows (see `docText` above).

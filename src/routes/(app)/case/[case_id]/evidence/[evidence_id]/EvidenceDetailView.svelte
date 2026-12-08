@@ -347,7 +347,7 @@
 						</TabsContent>
 
 						<TabsContent value="comments" class="mt-0 p-4">
-							<CommentsTab {evidence} onRefresh={() => loadComments()} />
+							<CommentsTab {evidence} {caseId} onRefresh={() => loadComments()} />
 						</TabsContent>
 
 						{#if hasCustomAttributes.evidence === true}

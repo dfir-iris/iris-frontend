@@ -20,6 +20,8 @@
 
 	type Props = {
 		entity: CommentsPanelEntity | null;
+		/** Case of the entity: where images pasted into a comment are stored. */
+		caseId?: number | null;
 		/** Mirrors the in-flight state so the host can drive its own spinner. */
 		loading?: boolean;
 		/** Shown in place of the thread when there is no entity. */
@@ -31,6 +33,7 @@
 
 	let {
 		entity,
+		caseId = null,
 		loading = $bindable(false),
 		emptyLabel = 'Select an item to view its comments.',
 		onChange,
@@ -195,6 +198,8 @@
 				onSave={saveComment}
 				initialMode="edit"
 				maxHeight="40vh"
+				{caseId}
+				collabMode="none"
 			/>
 			<div class="mt-2 flex items-center justify-end gap-2">
 				{#if editingCommentId}

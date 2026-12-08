@@ -1,11 +1,13 @@
 /**
  * The comments thread composer: a long comment must not push its buttons
- * out of reach (#1165).
+ * out of reach (#1165), and an image pasted into a case object's comment
+ * goes to the case datastore (#1153).
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { list, svelteClient } = vi.hoisted(() => ({
+const { io, list, svelteClient } = vi.hoisted(() => ({
+	io: vi.fn(() => new Proxy({}, { get: () => () => {} })),
 	list: vi.fn(),
 	svelteClient: '/node_modules/svelte/src/index-client.js'
 }));
@@ -16,13 +18,23 @@ vi.mock('svelte', async () => await import(/* @vite-ignore */ svelteClient));
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
+// Only reached when the editor joins a shared document.
+vi.mock('socket.io-client', () => ({ io }));
+
 vi.mock('$lib/services/comments.service', () => ({
 	CommentsService: { list, create: vi.fn(), update: vi.fn(), remove: vi.fn() }
 }));
 
 const { render } = await import('@testing-library/svelte');
 const { tick } = await import('svelte');
+const { ApiService } = await import('$lib/services/api.service');
 const { default: CommentsThread } = await import('../CommentsThread.svelte');
+
+// CodeMirror measures text after an insert; jsdom has no layout.
+Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect = () => new DOMRect();
+
+const entity = { type: 'events' as const, id: 1, label: 'Event 1' };
 
 const settle = async () => {
 	for (let i = 0; i < 5; i++) await tick();
@@ -34,21 +46,62 @@ const composer = (container: HTMLElement) => {
 	return editor as HTMLElement;
 };
 
+const pasteImage = (editor: HTMLElement) => {
+	const file = new File(['png'], 'shot.png', { type: 'image/png' });
+	const event = new Event('paste', { bubbles: true, cancelable: true });
+	Object.defineProperty(event, 'clipboardData', {
+		value: {
+			items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+			getData: () => ''
+		}
+	});
+	editor.querySelector('.cm-content')!.dispatchEvent(event);
+};
+
 describe('CommentsThread', () => {
 	beforeEach(() => {
 		list.mockReset();
 		list.mockResolvedValue({ ok: true, data: { data: [] } });
+		io.mockClear();
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
 	});
 
 	it('caps the composer so its buttons stay in reach', async () => {
-		const { container } = render(CommentsThread, {
-			entity: { type: 'events', id: 1, label: 'Event 1' }
-		});
+		const { container } = render(CommentsThread, { entity });
 		await settle();
 
 		const editor = composer(container);
 		const scroller = editor.querySelector('.cm-scroller') as HTMLElement;
 		expect(getComputedStyle(editor).maxHeight).toBe('40vh');
 		expect(getComputedStyle(scroller).overflow).toBe('auto');
+	});
+
+	it('uploads an image pasted into a case comment to the case datastore', async () => {
+		const post = vi.spyOn(ApiService, 'post').mockResolvedValue({
+			ok: true,
+			status: 200,
+			data: { file_url: '/api/v2/cases/7/datastore/files/3' }
+		} as Awaited<ReturnType<typeof ApiService.post>>);
+		const { container } = render(CommentsThread, { entity, caseId: 7 });
+		await settle();
+
+		pasteImage(composer(container));
+
+		await vi.waitFor(() =>
+			expect(post).toHaveBeenCalledWith(
+				'/api/v2/cases/7/datastore/files/interactive',
+				expect.objectContaining({ file_original_name: 'shot.png' })
+			)
+		);
+	});
+
+	it("keeps a case comment out of the case summary's shared document", async () => {
+		render(CommentsThread, { entity, caseId: 7 });
+		await settle();
+
+		expect(io).not.toHaveBeenCalled();
 	});
 });
