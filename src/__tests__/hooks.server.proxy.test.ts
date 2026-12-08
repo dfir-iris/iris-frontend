@@ -190,4 +190,30 @@ describe('hooks.server proxy — cookie to backend credential translation', () =
 			expect(fetchMock).toHaveBeenCalledTimes(1);
 		});
 	});
+
+	// #1146: documented as unchanged in v3, but answered with a SvelteKit page.
+	describe('legacy /api/ping and /api/versions', () => {
+		it.each(['/api/ping', '/api/versions'])('forwards %s to the backend', async (path) => {
+			const request = new Request(`https://acme.cloud.seito.io${path}`, {
+				method: 'GET',
+				headers: { authorization: 'Bearer api-key' }
+			});
+
+			await handle({ event: makeEvent(request), resolve } as never);
+
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+			const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+			expect(url).toBe(`http://app:8000${path}`);
+			expect(resolve).not.toHaveBeenCalled();
+		});
+
+		it('leaves other /api/ paths to the app', async () => {
+			const request = new Request('https://acme.cloud.seito.io/api/pingx', { method: 'GET' });
+
+			await handle({ event: makeEvent(request), resolve } as never);
+
+			expect(fetchMock).not.toHaveBeenCalled();
+			expect(resolve).toHaveBeenCalledTimes(1);
+		});
+	});
 });
