@@ -336,6 +336,7 @@
 								options={parentEventOptions}
 								placeholder="Select parent event"
 								searchPlaceholder="Search event..."
+								clearLabel="None"
 								onChange={(value) => onUpdateField('parent_event_id', value ? Number(value) : null)}
 							/>
 						</div>
