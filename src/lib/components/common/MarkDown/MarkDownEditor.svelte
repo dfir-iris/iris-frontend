@@ -104,6 +104,7 @@
 		onRemoteChange: _onRemoteChange,
 		initialMode = 'view',
 		readOnly = false,
+		maxHeight,
 		onSyncStateChange,
 		onLocalEdit
 	} = $props<{
@@ -121,6 +122,11 @@
 		onRemoteChange?: (user: string) => void;
 		initialMode?: 'view' | 'edit' | 'edit-preview';
 		readOnly?: boolean;
+		/**
+		 * CSS height the text area stops growing at; longer text scrolls
+		 * inside it, so a composer's buttons below stay in reach.
+		 */
+		maxHeight?: string;
 		/** Collab only: whether some local edits aren't stored by the server yet. */
 		onSyncStateChange?: (unsynced: boolean) => void;
 		/** Collab only: fired on every edit made in this editor. */
@@ -1247,6 +1253,9 @@
 					markdownLivePreview(),
 					markdownMentions({ users: fetchUserItems, caseObjects: fetchCaseItems }),
 					markdownTheme(),
+					...(maxHeight
+						? [EditorView.theme({ '&': { maxHeight }, '.cm-scroller': { overflow: 'auto' } })]
+						: []),
 					EditorView.lineWrapping,
 					placeholder('Write a comment…'),
 					readOnlyCompartment.of(readOnlyExtensions(effectiveReadOnly)),

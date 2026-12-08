@@ -185,11 +185,16 @@
 
 	{#if entity}
 		<footer class="border-t border-border px-4 py-3 dark:border-slate-700">
+			<!--
+			  Capped, or a long comment pushes Cancel / Comment out of the
+			  panel with nothing left to scroll (#1165).
+			-->
 			<MarkDownEditor
 				value={commentText}
 				onChange={(v) => (commentText = v)}
 				onSave={saveComment}
 				initialMode="edit"
+				maxHeight="40vh"
 			/>
 			<div class="mt-2 flex items-center justify-end gap-2">
 				{#if editingCommentId}

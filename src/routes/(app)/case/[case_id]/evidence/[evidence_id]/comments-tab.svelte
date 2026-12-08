@@ -128,6 +128,7 @@
 			onChange={(value) => (comment_text = value)}
 			onSave={saveComment}
 			initialMode="edit"
+			maxHeight="40vh"
 		/>
 	</div>
 
