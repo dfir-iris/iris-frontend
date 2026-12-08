@@ -94,8 +94,8 @@
 	const TERMINAL_ALERT_STATUS = new Set(['Closed', 'Merged', 'Escalated']);
 
 	// Dashboard scope is "what's on this user's plate" — we filter cases by
-	// owner and alerts by owner. Users without an id (e.g. before whoami
-	// resolves) get a global view as a graceful fallback.
+	// owner and alerts by owner. Neither loads before whoami resolves: there
+	// is no owner to filter on yet, and everyone's would show as "mine".
 	const myUserId = $derived($current_user?.user_id ?? $current_user?.id ?? null);
 
 	let openCasesState = $state<DashState<Case>>({ total: 0, items: [], loading: true, error: null });
@@ -187,11 +187,17 @@
 	// filtered list so a page of "backend-open-but-state=Closed" cases
 	// doesn't inflate the chip.
 	const SAMPLE_SIZE = 50;
+	// Bumped by every load of the panel; only the latest may fill it, so a
+	// slower earlier answer cannot replace it. Same for `alertsSeq`.
+	let openCasesSeq = 0;
 	const loadOpenCases = async () => {
 		if (!cases) {
 			openCasesState = { ...openCasesState, loading: false };
 			return;
 		}
+		const ownerId = myUserId;
+		if (ownerId == null) return;
+		const seq = ++openCasesSeq;
 		openCasesState.loading = true;
 		openCasesState.error = null;
 		try {
@@ -202,8 +208,9 @@
 				page: 1,
 				per_page: SAMPLE_SIZE,
 				is_open: true,
-				...(myUserId != null ? { case_owner_id: myUserId } : {})
+				case_owner_id: ownerId
 			});
+			if (seq !== openCasesSeq) return;
 			const { total, items } = unwrapPaginated<Case>(res);
 			const openItems =
 				closedStateId != null ? items.filter((c) => c.state?.state_id !== closedStateId) : items;
@@ -224,6 +231,7 @@
 				error: null
 			};
 		} catch (e) {
+			if (seq !== openCasesSeq) return;
 			openCasesState = { ...openCasesState, loading: false, error: (e as Error).message };
 		}
 	};
@@ -270,11 +278,15 @@
 		}
 	]);
 
+	let alertsSeq = 0;
 	const loadAlerts = async () => {
 		if (!alerts) {
 			alertsState = { ...alertsState, loading: false };
 			return;
 		}
+		const ownerId = myUserId;
+		if (ownerId == null) return;
+		const seq = ++alertsSeq;
 		alertsState.loading = true;
 		alertsState.error = null;
 		try {
@@ -282,11 +294,13 @@
 				page: 1,
 				per_page: PREVIEW_LIMIT,
 				custom_conditions: OPEN_ALERTS_CONDITIONS,
-				...(myUserId != null ? { alert_owner_id: myUserId } : {})
+				alert_owner_id: ownerId
 			});
+			if (seq !== alertsSeq) return;
 			const { total, items } = unwrapPaginated<Alert>(res);
 			alertsState = { total, items, loading: false, error: null };
 		} catch (e) {
+			if (seq !== alertsSeq) return;
 			alertsState = { ...alertsState, loading: false, error: (e as Error).message };
 		}
 	};
@@ -547,13 +561,15 @@
 		void loadKpis();
 	};
 
-	// Refetch when the resolved user id changes (e.g. whoami resolves after
-	// initial render). Snapshotting via `lastUserId` keeps this from firing
-	// in a loop when the loaders mutate state the effect would otherwise
-	// retrack.
-	let lastUserId: number | null | undefined = undefined;
+	// Load once whoami has resolved, and again if the user id changes. Not
+	// before: alerts and cases loaded without an owner were everyone's, and
+	// when that answer came in after the user's own, it stayed on screen
+	// until a reload. A user whoami cannot resolve is sent to /login by the
+	// root layout. Snapshotting via `lastUserId` keeps this from firing in a
+	// loop when the loaders mutate state the effect would otherwise retrack.
+	let lastUserId: number | null = null;
 	$effect(() => {
-		if (myUserId === lastUserId) return;
+		if (myUserId == null || myUserId === lastUserId) return;
 		lastUserId = myUserId;
 		refreshAll();
 	});
