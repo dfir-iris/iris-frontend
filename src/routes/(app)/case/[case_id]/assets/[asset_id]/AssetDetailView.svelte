@@ -549,7 +549,7 @@
 						</TabsContent>
 
 						<TabsContent value="comments" class="mt-0 p-4">
-							<CommentsTab {asset} onRefresh={() => loadComments()} />
+							<CommentsTab {asset} {caseId} onRefresh={() => loadComments()} />
 						</TabsContent>
 
 						{#if hasCustomAttributes.asset === true}

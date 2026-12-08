@@ -880,7 +880,8 @@
 				move(-1);
 				break;
 			case 'e':
-				if (focused) {
+				// Like the button, gone once the alert is in a case.
+				if (focused && !focused.cases?.length) {
 					event.preventDefault();
 					onEscalate(focused);
 				}
@@ -1337,9 +1338,19 @@
 					<div class="spacer"></div>
 					<div class="detail-actions">
 						<AiSuggestionsChip entityType="alert" entityId={f.alert_id} />
-						<button type="button" class="btn-accent" onclick={() => onEscalate(f)}
-							>Escalate to case</button
-						>
+						{#if f.cases?.length}
+							<!--
+							  Already escalated: the way to its case, not a second
+							  escalation (#1169). Merge… still adds it to another.
+							-->
+							{#each f.cases as caseId (caseId)}
+								<a class="btn-outline" href={`/case/${caseId}`}>Escalated to case #{caseId}</a>
+							{/each}
+						{:else}
+							<button type="button" class="btn-accent" onclick={() => onEscalate(f)}
+								>Escalate to case</button
+							>
+						{/if}
 						{#if canSetStatus}
 							<!--
 							  The list view's "Set status" dropdown, minus the

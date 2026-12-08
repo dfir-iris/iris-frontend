@@ -20,6 +20,8 @@
 
 	type Props = {
 		entity: CommentsPanelEntity | null;
+		/** Case of the entity: where images pasted into a comment are stored. */
+		caseId?: number | null;
 		/** Mirrors the in-flight state so the host can drive its own spinner. */
 		loading?: boolean;
 		/** Shown in place of the thread when there is no entity. */
@@ -31,6 +33,7 @@
 
 	let {
 		entity,
+		caseId = null,
 		loading = $bindable(false),
 		emptyLabel = 'Select an item to view its comments.',
 		onChange,
@@ -51,15 +54,23 @@
 		scrollEl.scrollTop = scrollEl.scrollHeight;
 	};
 
+	// Bumped by every load. Only the latest one may fill the thread: the
+	// previous entity's comments, answered after a switch, must not land
+	// under the new one (#1162).
+	let loadSeq = 0;
+
 	const loadComments = async () => {
+		const seq = ++loadSeq;
 		if (!entity) {
 			comments = [];
+			loading = false;
 			return;
 		}
 
 		loading = true;
 		try {
 			const res = await CommentsService.list(entity.type, entity.id, { per_page: 10000 });
+			if (seq !== loadSeq) return;
 			if (!res.ok) {
 				showError('Failed to load comments', res.error?.message);
 				return;
@@ -69,7 +80,7 @@
 			comments = data && typeof data === 'object' && Array.isArray(data.data) ? data.data : [];
 			await scrollToBottom();
 		} finally {
-			loading = false;
+			if (seq === loadSeq) loading = false;
 		}
 	};
 
@@ -144,12 +155,7 @@
 			loadedKey = key;
 			commentText = '';
 			editingCommentId = null;
-
-			if (key === null) {
-				comments = [];
-				return;
-			}
-
+			// Also when the entity went away: it drops a load in flight.
 			void loadComments();
 		});
 	});
@@ -185,11 +191,18 @@
 
 	{#if entity}
 		<footer class="border-t border-border px-4 py-3 dark:border-slate-700">
+			<!--
+			  Capped, or a long comment pushes Cancel / Comment out of the
+			  panel with nothing left to scroll (#1165).
+			-->
 			<MarkDownEditor
 				value={commentText}
 				onChange={(v) => (commentText = v)}
 				onSave={saveComment}
 				initialMode="edit"
+				maxHeight="40vh"
+				{caseId}
+				collabMode="none"
 			/>
 			<div class="mt-2 flex items-center justify-end gap-2">
 				{#if editingCommentId}

@@ -8,7 +8,8 @@
 	import type { RequestResponse } from '$lib/services/api.service';
 	import { CommentsService, type Comment } from '$lib/services/comments.service';
 
-	let { asset, onRefresh }: { asset: Asset; onRefresh: () => void } = $props();
+	let { asset, caseId, onRefresh }: { asset: Asset; caseId: number; onRefresh: () => void } =
+		$props();
 
 	let comments = $state<Comment[]>([]);
 	let comment_text = $state('');
@@ -128,6 +129,9 @@
 			onChange={(value) => (comment_text = value)}
 			onSave={saveComment}
 			initialMode="edit"
+			maxHeight="40vh"
+			{caseId}
+			collabMode="none"
 		/>
 	</div>
 

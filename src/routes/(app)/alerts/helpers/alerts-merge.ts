@@ -13,7 +13,17 @@ export type MergeAlertsResult = {
 	caseId: number | null;
 	merged: AlertIdentifier[];
 	failed: AlertIdentifier[];
+	/** Why the server refused the failed ones, each message once. */
+	reasons: string[];
 };
+
+/**
+ * What a failed merge toast says: the server's reasons first, which tell
+ * the analyst what to fix (#1167), then `outcome`, what became of the
+ * alerts.
+ */
+export const mergeFailureDescription = (reasons: string[], outcome: string): string =>
+	[...reasons.map((reason) => reason.replace(/\.?$/, '.')), outcome].join(' ');
 
 /**
  * One selectable row in the merge dialog. Alerts carry their own copy of
@@ -111,6 +121,14 @@ export const mergeAlerts = async (
 ): Promise<MergeAlertsResult> => {
 	const merged: AlertIdentifier[] = [];
 	const failed: AlertIdentifier[] = [];
+	const reasons = new Set<string>();
+
+	// Right after the merge or escalation that failed: each of them clears
+	// the error the previous one left.
+	const refused = (alertId: AlertIdentifier) => {
+		failed.push(alertId);
+		if (alerts.mutation.error) reasons.add(alerts.mutation.error);
+	};
 
 	const mergeInto = async (targetCaseId: number, alertId: AlertIdentifier) => {
 		try {
@@ -137,7 +155,7 @@ export const mergeAlerts = async (
 		});
 
 		if (result) merged.push(alertId);
-		else failed.push(alertId);
+		else refused(alertId);
 	};
 
 	const settle = async (caseId: number | null): Promise<MergeAlertsResult> => {
@@ -146,7 +164,7 @@ export const mergeAlerts = async (
 			await alerts.refresh();
 		}
 
-		return { caseId, merged, failed };
+		return { caseId, merged, failed, reasons: [...reasons] };
 	};
 
 	if (payload.target_case_id !== null) {
@@ -185,7 +203,7 @@ export const mergeAlerts = async (
 		onAlertDone?.();
 
 		if (!escalated) {
-			failed.push(alertId);
+			refused(alertId);
 			continue;
 		}
 

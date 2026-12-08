@@ -43,7 +43,7 @@
 	import AlertsReasignDialog from './alerts-reasign-dialog.svelte';
 	import { assignAlertsToOwner, reassignAlertOwner, unassignAlert } from '../helpers/alerts-assign';
 	import { closeAlerts } from '../helpers/alerts-close';
-	import { mergeAlerts } from '../helpers/alerts-merge';
+	import { mergeAlerts, mergeFailureDescription } from '../helpers/alerts-merge';
 	import { unlinkAlertCase } from '../helpers/alert-unlink';
 
 	type Props = {
@@ -194,14 +194,14 @@
 	const confirmMerge = async (payload: MergeAlertPayload) => {
 		if (!alert) return;
 
-		const { failed } = await mergeAlerts({ alerts, cases }, [alert.alert_id], payload);
+		const { failed, reasons } = await mergeAlerts({ alerts, cases }, [alert.alert_id], payload);
 
 		showMerge = false;
 
 		if (failed.length > 0) {
 			toast({
 				title: 'Failed to merge alert',
-				description: 'The alert was left unchanged.',
+				description: mergeFailureDescription(reasons, 'The alert was left unchanged.'),
 				variant: 'destructive'
 			});
 			return;

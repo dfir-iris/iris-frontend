@@ -308,6 +308,7 @@
 				{onRefreshIocs}
 				{onAddIoc}
 				onConvertDate={convertDate}
+				caseId={timeline.currentCaseId()}
 				onUpdateField={updateField}
 			/>
 		</div>

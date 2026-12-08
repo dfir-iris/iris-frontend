@@ -78,6 +78,9 @@
 		// and fills date/time/TZ. Resolves to an error message, or null on
 		// success. The wand button only renders when provided.
 		onConvertDate?: (value: string) => Promise<string | null>;
+		// Case the event belongs to: where images pasted into the
+		// description are stored.
+		caseId?: number | null;
 		onUpdateField: (field: keyof TimelineEventFormData, value: FieldValue) => void;
 	};
 
@@ -93,6 +96,7 @@
 		onRefreshIocs,
 		onAddIoc,
 		onConvertDate,
+		caseId = null,
 		onUpdateField
 	}: Props = $props();
 
@@ -336,6 +340,7 @@
 								options={parentEventOptions}
 								placeholder="Select parent event"
 								searchPlaceholder="Search event..."
+								clearLabel="None"
 								onChange={(value) => onUpdateField('parent_event_id', value ? Number(value) : null)}
 							/>
 						</div>
@@ -355,6 +360,8 @@
 				value={data.event_content}
 				onChange={(value) => updateTextField('event_content', value)}
 				onSave={() => {}}
+				{caseId}
+				collabMode="none"
 			/>
 		</div>
 	</section>

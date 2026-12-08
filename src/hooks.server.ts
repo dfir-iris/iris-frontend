@@ -58,6 +58,14 @@ initSentry({
 const ALLOWED_ORIGINS = parseAllowedOrigins(privateEnv.IRIS_ALLOW_ORIGIN);
 
 /**
+ * The v1 API's version and liveness probes, which the backend still
+ * serves outside `/api/v2/` and the API reference documents as unchanged
+ * in v3. Without them here they fall through to the SvelteKit router and
+ * answer with an HTML page (#1146).
+ */
+const LEGACY_API_PATHS = new Set(['/api/ping', '/api/versions']);
+
+/**
  * Resolve the browser-visible origin (protocol + host + port) for this
  * request.
  *
@@ -368,10 +376,13 @@ const irisHandle: Handle = async ({ event, resolve }) => {
 	if (
 		event.url.pathname.startsWith('/api/v2/') ||
 		event.url.pathname.startsWith('/auth/') ||
-		event.url.pathname.startsWith('/static/')
+		event.url.pathname.startsWith('/static/') ||
+		LEGACY_API_PATHS.has(event.url.pathname)
 	) {
 		const base =
-			event.url.pathname.startsWith('/api/v2/') || event.url.pathname.startsWith('/static/')
+			event.url.pathname.startsWith('/api/v2/') ||
+			event.url.pathname.startsWith('/static/') ||
+			LEGACY_API_PATHS.has(event.url.pathname)
 				? API_BASE_URL.replace(/\/api\/v2\/?$/, '')
 				: API_BASE_URL;
 

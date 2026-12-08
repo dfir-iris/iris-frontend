@@ -17,6 +17,10 @@
 		disabled?: boolean;
 		multiple?: boolean;
 		size?: 'default' | 'xs' | 'sm' | 'lg' | 'icon';
+		// Single select only: label of an entry listed first that clears
+		// the selection (`onChange('')`). Without it a value, once picked,
+		// can only be swapped for another.
+		clearLabel?: string;
 		onChange: (value: string | string[]) => void;
 	};
 
@@ -28,6 +32,7 @@
 		disabled = false,
 		multiple = false,
 		size = 'default',
+		clearLabel,
 		onChange
 	}: SearchSelectProps = $props();
 
@@ -170,6 +175,18 @@
 						class="pointer-events-none"
 					/>
 					<span class="truncate font-semibold">Select all</span>
+				</button>
+			{:else if clearLabel}
+				<button
+					type="button"
+					class="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs italic hover:bg-muted"
+					onclick={() => choose('')}
+					{disabled}
+				>
+					<span class="truncate">{clearLabel}</span>
+					{#if value === ''}
+						<CheckIcon size="14" />
+					{/if}
 				</button>
 			{/if}
 

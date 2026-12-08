@@ -69,9 +69,15 @@
 		y: 0
 	});
 
+	// Bumped by every load. Only the latest one may draw: the previous
+	// alert's relationships, answered after a switch in the queue, must not
+	// land under the new one (#1162).
+	let loadSeq = 0;
+
 	const load = async () => {
 		if (!alertId) return;
 
+		const seq = ++loadSeq;
 		loading = true;
 		error = null;
 		contextMenu = { open: false, x: 0, y: 0 };
@@ -84,6 +90,7 @@
 			number_of_nodes: filters.numberOfNodes,
 			days_back: filters.daysBack
 		});
+		if (seq !== loadSeq) return;
 
 		if (!data) {
 			graph = { nodes: [], edges: [] };

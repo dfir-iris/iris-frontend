@@ -351,7 +351,7 @@
 						</TabsContent>
 
 						<TabsContent value="comments" class="mt-0 p-4">
-							<CommentsTab {task} onRefresh={() => loadComments()} />
+							<CommentsTab {task} {caseId} onRefresh={() => loadComments()} />
 						</TabsContent>
 
 						{#if hasCustomAttributes.task === true}

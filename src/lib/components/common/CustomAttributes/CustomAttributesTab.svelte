@@ -26,7 +26,7 @@
 		hasCustomAttributes
 	} from '$lib/stores/custom-attributes.store.svelte';
 	import type { CustomAttributeObjectType } from '$lib/services/custom-attributes.service';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 
 	type Props = {
 		objectType: CustomAttributeObjectType;
@@ -57,6 +57,26 @@
 	});
 
 	const configured = $derived(hasCustomAttributes[objectType] === true);
+
+	// The persisted values the section was seeded from. Detail views stay
+	// mounted while another object is selected (evidence, IOC, task
+	// lists), which hands over that object's values: the section must
+	// re-seed and edit mode end, or the previous object's values are
+	// shown, and saved, under this one (#1170). Compared by content so a
+	// list refresh handing over an equal copy keeps an edit in progress,
+	// and left alone while saving so a failed save keeps the draft.
+	const existingKey = $derived(JSON.stringify(existing ?? null));
+	let seededFrom = $state(untrack(() => existingKey));
+
+	$effect(() => {
+		const next = existingKey;
+		if (saving) return;
+		untrack(() => {
+			if (next === seededFrom) return;
+			seededFrom = next;
+			editing = false;
+		});
+	});
 
 	const startEdit = () => {
 		editing = true;
@@ -106,9 +126,10 @@
 		<!--
 		  Remount the section when toggling edit mode so it re-seeds from
 		  the persisted `existing` (dropping any in-progress edits when
-		  Cancel is clicked, picking up server-side merges after Save).
+		  Cancel is clicked, picking up server-side merges after Save),
+		  and when another object's values come in.
 		-->
-		{#key editing}
+		{#key `${editing}|${seededFrom}`}
 			<CustomAttributesSection {objectType} {existing} bind:values readonly={!editing} noChrome />
 		{/key}
 	</div>
