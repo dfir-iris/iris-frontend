@@ -1,7 +1,8 @@
 /**
- * The comments thread composer: a long comment must not push its buttons
- * out of reach (#1165), and an image pasted into a case object's comment
- * goes to the case datastore (#1153).
+ * The comments thread: a long comment must not push the composer's buttons
+ * out of reach (#1165), an image pasted into a case object's comment goes
+ * to the case datastore (#1153), and a quick switch between entities never
+ * shows the previous one's comments (#1162).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,7 +26,7 @@ vi.mock('$lib/services/comments.service', () => ({
 	CommentsService: { list, create: vi.fn(), update: vi.fn(), remove: vi.fn() }
 }));
 
-const { render } = await import('@testing-library/svelte');
+const { render, screen } = await import('@testing-library/svelte');
 const { tick } = await import('svelte');
 const { ApiService } = await import('$lib/services/api.service');
 const { default: CommentsThread } = await import('../CommentsThread.svelte');
@@ -104,4 +105,38 @@ describe('CommentsThread', () => {
 
 		expect(io).not.toHaveBeenCalled();
 	});
+
+	it('drops the comments of the previous entity answered after a switch', async () => {
+		const answers: Record<number, (text: string) => void> = {};
+		list.mockImplementation(
+			(_type: string, id: number) =>
+				new Promise((resolve) => {
+					answers[id] = (text) => resolve({ ok: true, data: { data: [commentSaying(id, text)] } });
+				})
+		);
+		const { rerender } = render(CommentsThread, { entity: alert(15) });
+		await settle();
+		await rerender({ entity: alert(18) });
+		await settle();
+
+		answers[18]('Comment on alert 18');
+		await screen.findByText('Comment on alert 18');
+		answers[15]('Comment on alert 15');
+		await settle();
+
+		expect(screen.queryByText('Comment on alert 15')).toBeNull();
+		expect(screen.getByText('Comment on alert 18')).toBeTruthy();
+	});
+});
+
+const alert = (id: number) => ({ type: 'alerts' as const, id, label: `Alert ${id}` });
+
+const commentSaying = (id: number, text: string) => ({
+	comment_id: id,
+	comment_text: text,
+	comment_date: '2026-12-01T10:00:00',
+	comment_update_date: '2026-12-01T10:00:00',
+	comment_uuid: `uuid-${id}`,
+	name: 'analyst',
+	user: { id: 1, user_name: 'analyst', user_login: 'analyst', user_email: '' }
 });

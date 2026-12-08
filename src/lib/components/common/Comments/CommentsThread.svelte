@@ -54,15 +54,23 @@
 		scrollEl.scrollTop = scrollEl.scrollHeight;
 	};
 
+	// Bumped by every load. Only the latest one may fill the thread: the
+	// previous entity's comments, answered after a switch, must not land
+	// under the new one (#1162).
+	let loadSeq = 0;
+
 	const loadComments = async () => {
+		const seq = ++loadSeq;
 		if (!entity) {
 			comments = [];
+			loading = false;
 			return;
 		}
 
 		loading = true;
 		try {
 			const res = await CommentsService.list(entity.type, entity.id, { per_page: 10000 });
+			if (seq !== loadSeq) return;
 			if (!res.ok) {
 				showError('Failed to load comments', res.error?.message);
 				return;
@@ -72,7 +80,7 @@
 			comments = data && typeof data === 'object' && Array.isArray(data.data) ? data.data : [];
 			await scrollToBottom();
 		} finally {
-			loading = false;
+			if (seq === loadSeq) loading = false;
 		}
 	};
 
@@ -147,12 +155,7 @@
 			loadedKey = key;
 			commentText = '';
 			editingCommentId = null;
-
-			if (key === null) {
-				comments = [];
-				return;
-			}
-
+			// Also when the entity went away: it drops a load in flight.
 			void loadComments();
 		});
 	});
