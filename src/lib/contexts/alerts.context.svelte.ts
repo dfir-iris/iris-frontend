@@ -16,6 +16,7 @@ import type { ApiOptions, Paginated, RequestResponse } from '$lib/services/api.s
 import type { Alert } from '$lib/types/resources/alert';
 import type { AlertQueueUnit } from '$lib/types/resources/alert-queue-unit';
 import { flattenAlertQueueUnits, parseAlertQueueUnits } from '$lib/utils/alert-queue';
+import { apiErrorMessage } from '$lib/utils/error-handler';
 import { AlertsFiltersService } from '$lib/services/alerts-filters.service';
 import type {
 	SavedFilter,
@@ -506,6 +507,8 @@ export const createAlertsContext = (getId: (a: Alert) => number) => {
 		body: MergeAlertBody,
 		options: ApiOptions = {}
 	): Promise<MergeAlertResponse | null> => {
+		mutation.error = null;
+
 		const response = await AlertService.merge(id, body, options);
 
 		if (
@@ -518,6 +521,9 @@ export const createAlertsContext = (getId: (a: Alert) => number) => {
 			return response.data;
 		}
 
+		// The server's reason, e.g. "User not entitled to merge alerts for
+		// the case": without it the analyst only learns that it failed (#1167).
+		mutation.error = apiErrorMessage(response, '') || null;
 		return null;
 	};
 
@@ -544,6 +550,8 @@ export const createAlertsContext = (getId: (a: Alert) => number) => {
 		body: EscalateAlertBody,
 		options: ApiOptions = {}
 	): Promise<EscalateAlertResponse | null> => {
+		mutation.error = null;
+
 		const response = await AlertService.escalate(id, body, options);
 
 		if (
@@ -556,6 +564,7 @@ export const createAlertsContext = (getId: (a: Alert) => number) => {
 			return response.data;
 		}
 
+		mutation.error = apiErrorMessage(response, '') || null;
 		return null;
 	};
 

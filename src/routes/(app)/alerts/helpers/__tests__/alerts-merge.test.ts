@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupImportableObservables, mergeAlerts } from '../alerts-merge';
+import { groupImportableObservables, mergeAlerts, mergeFailureDescription } from '../alerts-merge';
 import type { Alert } from '$lib/types/resources/alert';
 import type { AlertsContext } from '$lib/contexts/alerts.context.svelte';
 import type { CasesContext } from '$lib/contexts/cases.context.svelte';
@@ -26,6 +26,7 @@ let alerts: {
 	merge: ReturnType<typeof vi.fn>;
 	escalate: ReturnType<typeof vi.fn>;
 	refresh: ReturnType<typeof vi.fn>;
+	mutation: { error: string | null };
 };
 let cases: { refresh: ReturnType<typeof vi.fn> };
 
@@ -39,7 +40,8 @@ beforeEach(() => {
 		get: vi.fn(async (id: number) => alertFixture(id)),
 		merge: vi.fn(async () => ({ case_id: 7 })),
 		escalate: vi.fn(async () => ({ case_id: 42 })),
-		refresh: vi.fn(async () => undefined)
+		refresh: vi.fn(async () => undefined),
+		mutation: { error: null }
 	};
 	cases = { refresh: vi.fn(async () => undefined) };
 });
@@ -48,7 +50,7 @@ describe('mergeAlerts into an existing case', () => {
 	it('merges every alert and reports no failures', async () => {
 		const result = await mergeAlerts(deps(), [1, 2, 3], payloadFor(7));
 
-		expect(result).toEqual({ caseId: 7, merged: [1, 2, 3], failed: [] });
+		expect(result).toEqual({ caseId: 7, merged: [1, 2, 3], failed: [], reasons: [] });
 		expect(alerts.merge).toHaveBeenCalledTimes(3);
 	});
 
@@ -125,7 +127,7 @@ describe('mergeAlerts escalating to a new case', () => {
 	it('escalates the first alert and merges the rest into the created case', async () => {
 		const result = await mergeAlerts(deps(), [1, 2, 3], payloadFor(null));
 
-		expect(result).toEqual({ caseId: 42, merged: [1, 2, 3], failed: [] });
+		expect(result).toEqual({ caseId: 42, merged: [1, 2, 3], failed: [], reasons: [] });
 		expect(alerts.escalate).toHaveBeenCalledTimes(1);
 		expect(alerts.merge).toHaveBeenCalledTimes(2);
 		expect(alerts.merge).toHaveBeenCalledWith(2, expect.objectContaining({ target_case_id: 42 }));
@@ -159,8 +161,62 @@ describe('mergeAlerts escalating to a new case', () => {
 
 		const result = await mergeAlerts(deps(), [1, 2], payloadFor(null));
 
-		expect(result).toEqual({ caseId: null, merged: [], failed: [1, 2] });
+		expect(result).toEqual({ caseId: null, merged: [], failed: [1, 2], reasons: [] });
 		expect(alerts.merge).not.toHaveBeenCalled();
+	});
+});
+
+// #1167: the toast only said that the merge failed; why was in the console.
+describe('mergeAlerts failure reasons', () => {
+	const refuse = (reason: string) => async () => {
+		alerts.mutation.error = reason;
+		return null;
+	};
+
+	it("reports the server's reason for a refused merge, once", async () => {
+		alerts.merge.mockImplementation(refuse('User not entitled to merge alerts for the case'));
+
+		const result = await mergeAlerts(deps(), [1, 2], payloadFor(7));
+
+		expect(result.failed).toEqual([1, 2]);
+		expect(result.reasons).toEqual(['User not entitled to merge alerts for the case']);
+	});
+
+	it("reports the server's reason for a refused escalation", async () => {
+		alerts.escalate.mockImplementationOnce(refuse('Case template not found'));
+
+		const result = await mergeAlerts(deps(), [1, 2], payloadFor(null));
+
+		expect(result.failed).toEqual([1]);
+		expect(result.reasons).toEqual(['Case template not found']);
+	});
+
+	it('gives no reason for an alert that could not be fetched', async () => {
+		alerts.mutation.error = 'Left over from an earlier call';
+		alerts.get.mockResolvedValue(null);
+
+		const result = await mergeAlerts(deps(), [1], payloadFor(7));
+
+		expect(result.reasons).toEqual([]);
+	});
+});
+
+describe('mergeFailureDescription', () => {
+	it('puts the reasons before the outcome', () => {
+		expect(
+			mergeFailureDescription(
+				['User not entitled to merge alerts for the case', 'Alert already merged.'],
+				'No alerts were merged.'
+			)
+		).toBe(
+			'User not entitled to merge alerts for the case. Alert already merged. No alerts were merged.'
+		);
+	});
+
+	it('is the outcome alone without a reason', () => {
+		expect(mergeFailureDescription([], 'The alert was left unchanged.')).toBe(
+			'The alert was left unchanged.'
+		);
 	});
 });
 

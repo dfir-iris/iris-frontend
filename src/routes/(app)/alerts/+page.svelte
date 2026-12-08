@@ -118,7 +118,7 @@
 		saveAlertsLayout,
 		type AlertsLayout
 	} from './helpers/alerts-layout';
-	import { mergeAlerts } from './helpers/alerts-merge';
+	import { mergeAlerts, mergeFailureDescription } from './helpers/alerts-merge';
 	import { closeAlerts, type ClosableAlert } from './helpers/alerts-close';
 	import {
 		alertSearchKey,
@@ -1293,7 +1293,7 @@
 
 		if (!result) return;
 
-		const { merged, failed } = result;
+		const { merged, failed, reasons } = result;
 
 		if (merged.length > 0) {
 			await refreshAlerts();
@@ -1302,10 +1302,12 @@
 		if (failed.length > 0) {
 			toast({
 				title: `Failed to merge ${failed.length} of ${selectedIds.length} alert${selectedIds.length === 1 ? '' : 's'}`,
-				description:
+				description: mergeFailureDescription(
+					reasons,
 					merged.length > 0
 						? `${merged.length} merged successfully; the rest were left unchanged.`
-						: 'No alerts were merged.',
+						: 'No alerts were merged.'
+				),
 				variant: 'destructive'
 			});
 		} else {
