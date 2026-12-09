@@ -28,7 +28,7 @@ import {
 } from '$lib/services/war-room-trackers.service';
 import { caseNumberedName } from '$lib/utils/case-name';
 import type { ExportColumn } from '$lib/utils/table-export';
-import { caseLabel, distinctCustomers, iocTypeNames, type IocRow } from './helpers';
+import { caseLabel, distinctCustomers, iocRowCopies, iocTypeNames, type IocRow } from './helpers';
 
 /** Export grids, also the keys under which their column choice is remembered. */
 export type ScopeGrid = 'assets' | 'iocs' | 'customers' | 'vulnerabilities';
@@ -171,7 +171,12 @@ export const iocExportColumns = (cases: ScopeCase[]): ExportColumn<IocRow>[] => 
 	const holding = (r: IocRow) => cases.filter((c) => r.caseIds.has(c.case_id));
 	return [
 		{ key: 'value', header: 'Value', getter: (r) => r.first.ioc_value, defaultSelected: true },
-		{ key: 'type', header: 'Type', getter: (r) => iocTypeNames(r.items), defaultSelected: true },
+		{
+			key: 'type',
+			header: 'Type',
+			getter: (r) => iocTypeNames(iocRowCopies(r)),
+			defaultSelected: true
+		},
 		{ key: 'tlp', header: 'TLP', getter: (r) => text(r.first.tlp_name), defaultSelected: true },
 		{
 			key: 'description',
@@ -180,6 +185,12 @@ export const iocExportColumns = (cases: ScopeCase[]): ExportColumn<IocRow>[] => 
 			defaultSelected: true
 		},
 		{ key: 'tags', header: 'Tags', getter: (r) => text(r.first.ioc_tags) },
+		{
+			key: 'war_room',
+			header: 'In the war room',
+			getter: (r) => (r.room ? 'Yes' : 'No'),
+			defaultSelected: true
+		},
 		{
 			key: 'cases',
 			header: 'Cases',
@@ -207,8 +218,10 @@ export const iocExportColumns = (cases: ScopeCase[]): ExportColumn<IocRow>[] => 
 
 // --- Customers -------------------------------------------------------------
 
+/** `showRegistry`: the Assets Manager assets attached to the room are counted. */
 export const customerExportColumns = (
-	showVulnerabilities: boolean
+	showVulnerabilities: boolean,
+	showRegistry = false
 ): ExportColumn<ScopeCustomerSummary>[] => [
 	{
 		key: 'customer',
@@ -232,6 +245,16 @@ export const customerExportColumns = (
 	},
 	{ key: 'done', header: 'Done', getter: (c) => text(c.done), defaultSelected: true },
 	{ key: 'iocs', header: 'IOCs', getter: (c) => text(c.iocs), defaultSelected: true },
+	...(showRegistry
+		? [
+				{
+					key: 'registry_assets',
+					header: 'Assets Manager assets',
+					getter: (c: ScopeCustomerSummary) => text(c.registry_assets ?? 0),
+					defaultSelected: true
+				}
+			]
+		: []),
 	...(showVulnerabilities
 		? [
 				{

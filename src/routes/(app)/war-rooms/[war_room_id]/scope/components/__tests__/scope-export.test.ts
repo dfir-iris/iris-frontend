@@ -2,10 +2,20 @@ import { describe, expect, it } from 'vitest';
 import type {
 	ScopeAsset,
 	ScopeAssetVulnerability,
-	ScopeRegistryAsset
+	ScopeCase,
+	ScopeCustomerSummary,
+	ScopeRegistryAsset,
+	ScopeRoomIoc
 } from '$lib/services/war-room-scope.service';
 import { rowsToTsv, pickColumns } from '$lib/utils/table-export';
-import { assetExportColumns, assetExportRows, compromiseText } from '../scope-export';
+import { buildIocRows } from '../helpers';
+import {
+	assetExportColumns,
+	assetExportRows,
+	compromiseText,
+	customerExportColumns,
+	iocExportColumns
+} from '../scope-export';
 
 const finding = (
 	identifier: string,
@@ -114,5 +124,67 @@ describe('compromiseText()', () => {
 		expect(compromiseText(2)).toBe('Not Compromised');
 		expect(compromiseText(null)).toBe('');
 		expect(compromiseText(99)).toBe('');
+	});
+});
+
+describe('iocExportColumns()', () => {
+	it('exports an IOC the war room holds without any case', () => {
+		const room: ScopeRoomIoc = {
+			room_ioc_id: 1,
+			created_at: null,
+			updated_at: null,
+			created_by_name: null,
+			ioc_value: 'evil.com',
+			ioc_type_id: 1,
+			ioc_type_name: 'domain',
+			ioc_tlp_id: null,
+			tlp_name: null,
+			ioc_description: 'C2',
+			ioc_tags: null,
+			group_key: 'ioc:evil.com'
+		};
+		const cases: ScopeCase[] = [
+			{
+				case_id: 3,
+				case_name: '#3 - Phishing',
+				customer_id: 1,
+				customer_name: 'Acme',
+				accessible: true
+			}
+		];
+		const columns = pickColumns(iocExportColumns(cases), [
+			'value',
+			'type',
+			'war_room',
+			'cases',
+			'missing'
+		]);
+		expect(rowsToTsv(buildIocRows([], [room]), columns)).toBe(
+			'Value\tType\tIn the war room\tCases\tMissing from\nevil.com\tdomain\tYes\t\t#3 Phishing'
+		);
+	});
+});
+
+describe('customerExportColumns()', () => {
+	it('counts the Assets Manager assets when they are listed', () => {
+		expect(customerExportColumns(false).map((c) => c.key)).not.toContain('registry_assets');
+		const columns = pickColumns(customerExportColumns(false, true), [
+			'customer',
+			'case_count',
+			'registry_assets'
+		]);
+		const customer: ScopeCustomerSummary = {
+			customer_id: 1,
+			customer_name: 'Acme',
+			cases: [],
+			assets: 0,
+			done: 0,
+			compromised: 0,
+			iocs: 0,
+			registry_assets: 2
+		};
+		expect(rowsToTsv([customer], columns)).toBe(
+			'Customer\tCase count\tAssets Manager assets\nAcme\t0\t2'
+		);
 	});
 });

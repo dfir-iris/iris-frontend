@@ -1,7 +1,9 @@
 <!--
   Customers of the attached cases the caller can read, with their cases
-  and the asset / IOC totals over them. "Assets" opens the Assets tab
-  filtered on the customer. Cases without a customer are listed last.
+  and the asset / IOC totals over them, and the customers of the Assets
+  Manager assets put in scope (which may have no case at all). "Assets"
+  opens the Assets tab filtered on the customer. Cases without a customer
+  are listed last.
 -->
 <script lang="ts">
 	import { Building2, Flame, Server } from 'lucide-svelte';
@@ -18,6 +20,9 @@
 
 	let { customers, showVulnerabilities = true, onShowAssets }: Props = $props();
 
+	// Only counted with the Assets Manager read permission.
+	const showRegistry = $derived(customers.some((c) => c.registry_assets !== undefined));
+
 	const TH = 'h-10 px-2 text-left align-middle text-xs font-medium text-muted-foreground';
 	const TD = 'px-2 py-1.5 align-middle';
 	// Beyond this, the remaining cases are summed up in a "+N" chip.
@@ -30,7 +35,15 @@
 			<tr class="border-b">
 				<th class={TH}>Customer</th>
 				<th class={TH}>Cases</th>
-				<th class={`${TH} text-right`}>Assets</th>
+				<th class={`${TH} text-right`} title="Assets of the cases">Assets</th>
+				{#if showRegistry}
+					<th
+						class={`${TH} text-right`}
+						title="Assets Manager assets put in scope, with or without a case"
+					>
+						Assets Manager
+					</th>
+				{/if}
 				<th class={`${TH} text-right`}>Compromised</th>
 				<th class={`${TH} text-right`} title="Assets carrying a flag of kind done">Done</th>
 				<th class={`${TH} text-right`} title="Distinct IOCs per case, summed">IOCs</th>
@@ -59,6 +72,9 @@
 					</td>
 					<td class={TD}>
 						<div class="flex max-w-[32rem] flex-wrap items-center gap-1">
+							{#if c.cases.length === 0}
+								<span class="text-2xs text-muted-foreground">No case</span>
+							{/if}
 							{#each c.cases.slice(0, MAX_CASES) as k (k.case_id)}
 								<a
 									href={`/case/${k.case_id}`}
@@ -82,6 +98,14 @@
 						</div>
 					</td>
 					<td class={`${TD} text-right text-xs tabular-nums`}>{c.assets}</td>
+					{#if showRegistry}
+						<td
+							class={`${TD} text-right text-xs tabular-nums`}
+							data-testid="scope-customer-registry-assets"
+						>
+							{c.registry_assets ?? 0}
+						</td>
+					{/if}
 					<td
 						class={[
 							`${TD} text-right text-xs tabular-nums`,
@@ -128,10 +152,11 @@
 			{#if customers.length === 0}
 				<tr>
 					<td
-						colspan={showVulnerabilities ? 8 : 7}
+						colspan={7 + (showVulnerabilities ? 1 : 0) + (showRegistry ? 1 : 0)}
 						class="p-6 text-center text-sm text-muted-foreground"
 					>
-						No attached case you can access. Attach cases from the Cases tab first.
+						No customer in scope. Attach cases from the Cases tab, or assets from the Assets
+						Manager.
 					</td>
 				</tr>
 			{/if}

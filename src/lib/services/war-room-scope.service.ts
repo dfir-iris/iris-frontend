@@ -93,8 +93,8 @@ export interface ScopeAsset {
 	sighting_count?: number;
 }
 
-export interface ScopeIoc {
-	ioc_id: number;
+/** What an IOC of a case and an IOC of the room have in common. */
+export interface ScopeIocFields {
 	ioc_value: string;
 	ioc_type_id: number;
 	ioc_type_name: string | null;
@@ -102,12 +102,24 @@ export interface ScopeIoc {
 	tlp_name: string | null;
 	ioc_description: string | null;
 	ioc_tags: string | null;
+	/** `ioc:${trimmed lowercased value}` — same indicator in several cases or in the room. */
+	group_key: string;
+}
+
+export interface ScopeIoc extends ScopeIocFields {
+	ioc_id: number;
 	case_id: number;
 	case_name: string;
 	customer_id: number | null;
 	customer_name: string | null;
-	/** `${ioc_type_id}:${value}` — same IOC seen in several cases. */
-	group_key: string;
+}
+
+/** An IOC the war room holds itself, without any case (one per indicator). */
+export interface ScopeRoomIoc extends ScopeIocFields {
+	room_ioc_id: number;
+	created_at: string | null;
+	updated_at: string | null;
+	created_by_name: string | null;
 }
 
 export interface ScopeList<T> {
@@ -151,6 +163,9 @@ export interface ScopeAssetPage extends ScopeList<ScopeAsset> {
  * A customer of the readable attached cases, with its cases and the
  * totals over them. `customer_id` is null for the cases without a
  * customer. The vulnerability totals are absent without the permission.
+ * With Assets Manager read access, `registry_assets` counts the registry
+ * assets of the customer attached to the room, and the customers known
+ * only through those assets are listed too (with no case).
  */
 export interface ScopeCustomerSummary {
 	customer_id: number | null;
@@ -162,11 +177,23 @@ export interface ScopeCustomerSummary {
 	iocs: number;
 	vuln_open?: number;
 	vuln_exploited_open?: number;
+	registry_assets?: number;
 }
 
 export interface ScopeIocPage extends ScopeList<ScopeIoc> {
 	/** Distinct indicators per case. */
 	case_totals?: { case_id: number; iocs: number }[];
+	/**
+	 * The IOCs the room holds itself, under the same indicator keys. Without
+	 * a case filter they are indicators of the listing like the others
+	 * (paginated, counted in `total`); with one, only those sharing an
+	 * indicator with `data` are returned.
+	 */
+	room_iocs?: ScopeRoomIoc[];
+	/** With `page`: how many IOCs the room holds, matching the search. */
+	room_total?: number;
+	/** With `page`: the indicators of the page, in order. */
+	group_keys?: string[];
 }
 
 export interface ScopePageQuery {
@@ -239,6 +266,8 @@ export interface ScopePushResult {
 	status: ScopeResultStatus;
 	asset_id?: number;
 	ioc_id?: number;
+	/** Pushes of the IOCs of the room carry this instead of `ioc_id`. */
+	room_ioc_id?: number;
 	new_asset_id?: number;
 	new_ioc_id?: number;
 	message?: string;
@@ -389,6 +418,26 @@ export interface ScopeRegistryAttachResult {
 	created: number[];
 	existing: number[];
 	not_found: number[];
+}
+
+/**
+ * A registry asset created from the room for a customer, then attached.
+ * Only the name, type, description, IP, domain and tags of `asset` are
+ * kept: the registry has no compromise / analysis status.
+ */
+export interface ScopeRegistryCreateBody {
+	customer_id: number;
+	asset: ScopeAssetInput;
+	case_id?: number | null;
+	note?: string;
+}
+
+/** `existing`: the customer already had this asset / the room already held the attachment. */
+export interface ScopeRegistryCreateResult {
+	managed_asset_id: number;
+	attachment_id: number;
+	asset: 'created' | 'existing';
+	attachment: 'created' | 'existing';
 }
 
 /** Absent keys are left untouched; null clears a link. */
@@ -614,6 +663,53 @@ export class WarRoomScopeService {
 		);
 	}
 
+	/**
+	 * Add an IOC to the room itself — no case, no staging. The room holds
+	 * one IOC per indicator: when it already holds this one, the server
+	 * answers `exists` with the IOC untouched.
+	 */
+	static createRoomIoc(
+		warRoomId: number,
+		ioc: ScopeIocInput,
+		options: ApiOptions = {}
+	): Promise<RequestResponse<{ status: 'created' | 'exists'; room_ioc: ScopeRoomIoc }>> {
+		return ApiService.post(`${base(warRoomId)}/room-iocs`, { ioc }, options);
+	}
+
+	/** Absent fields are kept, `null` clears an optional one. */
+	static updateRoomIoc(
+		warRoomId: number,
+		roomIocId: number,
+		ioc: Partial<{ [K in keyof ScopeIocInput]: ScopeIocInput[K] | null }>,
+		options: ApiOptions = {}
+	): Promise<RequestResponse<ScopeRoomIoc>> {
+		return ApiService.patch(`${base(warRoomId)}/room-iocs/${roomIocId}`, { ioc }, options);
+	}
+
+	/** The copies already pushed to cases are kept. */
+	static deleteRoomIoc(
+		warRoomId: number,
+		roomIocId: number,
+		options: ApiOptions = {}
+	): Promise<RequestResponse<null>> {
+		return ApiService.delete<null>(`${base(warRoomId)}/room-iocs/${roomIocId}`, options);
+	}
+
+	/** Copy IOCs of the room to cases; the room keeps them. Rows carry `room_ioc_id`. */
+	static pushRoomIocs(
+		warRoomId: number,
+		body: { room_ioc_ids: number[]; case_ids: number[] },
+		options: ApiOptions = {}
+	): Promise<RequestResponse<ScopePushResponse>> {
+		return runInCaseBatches(body.case_ids, (case_ids) =>
+			ApiService.post<ScopePushResponse>(
+				`${base(warRoomId)}/room-iocs/push`,
+				{ ...body, case_ids },
+				options
+			)
+		);
+	}
+
 	/** Set or remove one flag on many assets; one result row per asset. */
 	static bulkFlag(
 		warRoomId: number,
@@ -691,6 +787,19 @@ export class WarRoomScopeService {
 		options: ApiOptions = {}
 	): Promise<RequestResponse<ScopeRegistryAttachResult>> {
 		return ApiService.post(`${base(warRoomId)}/registry-assets`, body, options);
+	}
+
+	/**
+	 * Create a registry asset for a customer and attach it, without any
+	 * case. An asset the customer already has with this name and type is
+	 * attached instead.
+	 */
+	static createRegistryAsset(
+		warRoomId: number,
+		body: ScopeRegistryCreateBody,
+		options: ApiOptions = {}
+	): Promise<RequestResponse<ScopeRegistryCreateResult>> {
+		return ApiService.post(`${base(warRoomId)}/registry-assets/create`, body, options);
 	}
 
 	static updateRegistryAsset(

@@ -9,8 +9,9 @@
   it has a finding on (loaded page only), then the assets without any.
   Registry assets attached to the room (Assets Manager, not in a case)
   are listed in the same groups, after the case assets: under their
-  linked case, else in a "Not in a case" group. They have no customer,
-  flag, compromise or IOC data, and are edited / detached, not selected.
+  linked case, else in a "Not in a case" group, with the customer they
+  belong to in the Assets Manager. They have no flag, compromise or IOC
+  data, and are edited / detached, not selected.
   With write access, the Compromise and Analysis cells open a status menu.
   Each group header can copy its rows to the clipboard as a table.
 -->
@@ -720,8 +721,14 @@
 								{/if}
 							</td>
 						{/if}
-						<!-- Customer, compromise, analysis, flags, IOCs: case data, none here. -->
-						<td class={TD}></td>
+						<td
+							class={`${TD} text-xs text-muted-foreground`}
+							title="Customer of the asset in the Assets Manager"
+							data-testid="scope-registry-customer"
+						>
+							{r.customer_name ?? '—'}
+						</td>
+						<!-- Compromise, analysis, flags, IOCs: case data, none here. -->
 						<td class={TD}></td>
 						<td class={TD}></td>
 						<td class={TD}></td>
