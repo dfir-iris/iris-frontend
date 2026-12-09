@@ -155,6 +155,49 @@ describe('WarRoomScopeService', () => {
 		});
 	});
 
+	describe('IOCs of the room', () => {
+		it('POSTs a new IOC to the room, without any case', async () => {
+			mock('post').mockResolvedValueOnce({ ok: true, status: 201 });
+			const ioc = { ioc_value: 'evil.com', ioc_type_id: 1 };
+
+			await WarRoomScopeService.createRoomIoc(7, ioc);
+
+			expect(ApiService.post).toHaveBeenCalledWith('/war-rooms/7/scope/room-iocs', { ioc }, {});
+		});
+
+		it('PATCHes one IOC of the room', async () => {
+			mock('patch').mockResolvedValueOnce({ ok: true, status: 200 });
+
+			await WarRoomScopeService.updateRoomIoc(7, 4, { ioc_value: 'x.com', ioc_tlp_id: null });
+
+			expect(ApiService.patch).toHaveBeenCalledWith(
+				'/war-rooms/7/scope/room-iocs/4',
+				{ ioc: { ioc_value: 'x.com', ioc_tlp_id: null } },
+				{}
+			);
+		});
+
+		it('DELETEs one IOC of the room', async () => {
+			mock('delete').mockResolvedValueOnce({ ok: true, status: 204 });
+
+			await WarRoomScopeService.deleteRoomIoc(7, 4);
+
+			expect(ApiService.delete).toHaveBeenCalledWith('/war-rooms/7/scope/room-iocs/4', {});
+		});
+
+		it('POSTs to /room-iocs/push', async () => {
+			mock('post').mockResolvedValueOnce({ ok: true, status: 200 });
+
+			await WarRoomScopeService.pushRoomIocs(7, { room_ioc_ids: [4], case_ids: [1, 2] });
+
+			expect(ApiService.post).toHaveBeenCalledWith(
+				'/war-rooms/7/scope/room-iocs/push',
+				{ room_ioc_ids: [4], case_ids: [1, 2] },
+				{}
+			);
+		});
+	});
+
 	describe('bulkFlag', () => {
 		it('POSTs the bulk flag change', async () => {
 			const body = {
@@ -251,6 +294,19 @@ describe('WarRoomScopeService', () => {
 			await WarRoomScopeService.attachRegistryAssets(7, body);
 
 			expect(ApiService.post).toHaveBeenCalledWith('/war-rooms/7/scope/registry-assets', body, {});
+		});
+
+		it('creates a registry asset for a customer', async () => {
+			mock('post').mockResolvedValueOnce({ ok: true, status: 201 });
+			const body = { customer_id: 6, asset: { asset_name: 'fw-02', asset_type_id: 2 } };
+
+			await WarRoomScopeService.createRegistryAsset(7, body);
+
+			expect(ApiService.post).toHaveBeenCalledWith(
+				'/war-rooms/7/scope/registry-assets/create',
+				body,
+				{}
+			);
 		});
 
 		it('PATCHes the links of one attachment', async () => {

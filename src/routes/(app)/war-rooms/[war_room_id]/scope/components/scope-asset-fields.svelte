@@ -1,5 +1,7 @@
 <!--
   Asset payload fields, shared by "Add asset" and the staging editor.
+  Without `withStatuses` (an Assets Manager asset, which has none) the
+  compromise and analysis statuses are not offered.
 -->
 <script lang="ts">
 	import { Input } from '$lib/components/ui/input';
@@ -17,13 +19,15 @@
 		assetTypes: AssetType[];
 		analysisStatuses: AnalysisStatusItem[];
 		idPrefix?: string;
+		withStatuses?: boolean;
 	};
 
 	let {
 		form = $bindable(),
 		assetTypes,
 		analysisStatuses,
-		idPrefix = 'scope-asset'
+		idPrefix = 'scope-asset',
+		withStatuses = true
 	}: Props = $props();
 
 	const typeOptions = $derived<SelectOption[]>(
@@ -86,34 +90,36 @@
 			class="mt-1"
 		/>
 	</div>
-	<div>
-		<label class={labelClass} for={`${idPrefix}-compromise`}>Compromise</label>
-		<select
-			id={`${idPrefix}-compromise`}
-			class={selectClass}
-			value={form.asset_compromise_status_id}
-			onchange={(e) => (form.asset_compromise_status_id = (e.target as HTMLSelectElement).value)}
-		>
-			<option value="">Not set</option>
-			{#each compromiseOptions as o (o.id)}
-				<option value={o.id}>{o.name}</option>
-			{/each}
-		</select>
-	</div>
-	<div>
-		<label class={labelClass} for={`${idPrefix}-analysis`}>Analysis status</label>
-		<select
-			id={`${idPrefix}-analysis`}
-			class={selectClass}
-			value={form.analysis_status_id}
-			onchange={(e) => (form.analysis_status_id = (e.target as HTMLSelectElement).value)}
-		>
-			<option value="">Default</option>
-			{#each analysisStatuses as s (s.id)}
-				<option value={String(s.id)}>{s.name}</option>
-			{/each}
-		</select>
-	</div>
+	{#if withStatuses}
+		<div>
+			<label class={labelClass} for={`${idPrefix}-compromise`}>Compromise</label>
+			<select
+				id={`${idPrefix}-compromise`}
+				class={selectClass}
+				value={form.asset_compromise_status_id}
+				onchange={(e) => (form.asset_compromise_status_id = (e.target as HTMLSelectElement).value)}
+			>
+				<option value="">Not set</option>
+				{#each compromiseOptions as o (o.id)}
+					<option value={o.id}>{o.name}</option>
+				{/each}
+			</select>
+		</div>
+		<div>
+			<label class={labelClass} for={`${idPrefix}-analysis`}>Analysis status</label>
+			<select
+				id={`${idPrefix}-analysis`}
+				class={selectClass}
+				value={form.analysis_status_id}
+				onchange={(e) => (form.analysis_status_id = (e.target as HTMLSelectElement).value)}
+			>
+				<option value="">Default</option>
+				{#each analysisStatuses as s (s.id)}
+					<option value={String(s.id)}>{s.name}</option>
+				{/each}
+			</select>
+		</div>
+	{/if}
 	<div class="sm:col-span-2">
 		<label class={labelClass} for={`${idPrefix}-tags`}>Tags (comma separated)</label>
 		<Input

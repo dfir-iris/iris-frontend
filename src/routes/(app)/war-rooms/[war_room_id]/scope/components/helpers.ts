@@ -1,9 +1,12 @@
 import type { RequestResponse } from '$lib/services/api.service';
+import type { UpdateCaseIocBody } from '$lib/services/case-iocs.service';
 import type {
 	ScopeAssetInput,
 	ScopeCase,
 	ScopeIoc,
-	ScopeIocInput
+	ScopeIocFields,
+	ScopeIocInput,
+	ScopeRoomIoc
 } from '$lib/services/war-room-scope.service';
 import { caseNumberedName } from '$lib/utils/case-name';
 
@@ -227,25 +230,92 @@ export const groupSightings = <T extends { group_key: string }>(rows: T[]): Map<
 	return out;
 };
 
-/** One distinct IOC (type + value) and the readable cases holding it. */
+/** One distinct indicator, the readable cases holding it and the room's own copy. */
 export interface IocRow {
 	key: string;
-	first: ScopeIoc;
+	/** What the row shows: the room's IOC when it holds one, else the first case IOC. */
+	first: ScopeIocFields;
+	/** The IOC the war room holds itself under this indicator, without any case. */
+	room: ScopeRoomIoc | null;
 	items: ScopeIoc[];
 	caseIds: Set<number>;
 }
 
+/** Every copy of the row's indicator: the room's first, then the cases'. */
+export const iocRowCopies = (row: Pick<IocRow, 'room' | 'items'>): ScopeIocFields[] =>
+	row.room ? [row.room, ...row.items] : row.items;
+
 /** Distinct type names of a row's sightings (cases may file the same value differently). */
-export const iocTypeNames = (items: ScopeIoc[]): string =>
+export const iocTypeNames = (items: ScopeIocFields[]): string =>
 	[...new Set(items.map((i) => i.ioc_type_name).filter((n): n is string => !!n))].join(' / ');
 
-export const buildIocRows = (iocs: ScopeIoc[]): IocRow[] =>
-	[...groupSightings(iocs).entries()].map(([key, items]) => ({
-		key,
-		first: items[0],
-		items,
-		caseIds: new Set(items.map((i) => i.case_id))
-	}));
+/**
+ * One row per indicator, from the case IOCs and the IOCs of the room.
+ * `order` (the page's `group_keys`) sorts the rows; without it, the
+ * indicators only the room holds come after the others.
+ */
+export const buildIocRows = (
+	iocs: ScopeIoc[],
+	roomIocs: ScopeRoomIoc[] = [],
+	order?: string[]
+): IocRow[] => {
+	const grouped = groupSightings(iocs);
+	const rooms = new Map(roomIocs.map((r) => [r.group_key, r]));
+	const keys = [...grouped.keys(), ...[...rooms.keys()].filter((k) => !grouped.has(k))];
+	if (order) {
+		const rank = new Map(order.map((k, i) => [k, i]));
+		keys.sort((a, b) => (rank.get(a) ?? order.length) - (rank.get(b) ?? order.length));
+	}
+	return keys.map((key) => {
+		const items = grouped.get(key) ?? [];
+		const room = rooms.get(key) ?? null;
+		return {
+			key,
+			first: room ?? items[0],
+			room,
+			items,
+			caseIds: new Set(items.map((i) => i.case_id))
+		};
+	});
+};
+
+/**
+ * The IOC fields the analyst changed, as a partial update. A cleared
+ * optional field is `null`; the TLP back to "Default" too.
+ */
+export interface IocChanges {
+	ioc_value?: string;
+	ioc_type_id?: number;
+	ioc_tlp_id?: number | null;
+	ioc_description?: string | null;
+	ioc_tags?: string | null;
+}
+
+export const iocFormChanges = (before: IocForm, after: IocForm): IocChanges => {
+	const a = iocFormToInput(before);
+	const b = iocFormToInput(after);
+	const out: IocChanges = {};
+	if (a.ioc_value !== b.ioc_value) out.ioc_value = b.ioc_value;
+	if (a.ioc_type_id !== b.ioc_type_id) out.ioc_type_id = b.ioc_type_id;
+	if (a.ioc_tlp_id !== b.ioc_tlp_id) out.ioc_tlp_id = b.ioc_tlp_id ?? null;
+	if (a.ioc_description !== b.ioc_description) out.ioc_description = b.ioc_description ?? null;
+	if (a.ioc_tags !== b.ioc_tags) out.ioc_tags = b.ioc_tags ?? null;
+	return out;
+};
+
+/**
+ * The same changes for a case IOC: an empty text clears a field there,
+ * and a case IOC always has a TLP, so going back to "Default" keeps it.
+ */
+export const iocChangesForCase = (changes: IocChanges): UpdateCaseIocBody => {
+	const out: UpdateCaseIocBody = {};
+	if (changes.ioc_value !== undefined) out.ioc_value = changes.ioc_value;
+	if (changes.ioc_type_id !== undefined) out.ioc_type_id = changes.ioc_type_id;
+	if (changes.ioc_tlp_id != null) out.ioc_tlp_id = changes.ioc_tlp_id;
+	if (changes.ioc_description !== undefined) out.ioc_description = changes.ioc_description ?? '';
+	if (changes.ioc_tags !== undefined) out.ioc_tags = changes.ioc_tags ?? '';
+	return out;
+};
 
 // --- Scaling to many cases -----------------------------------------------
 

@@ -235,7 +235,9 @@
 	<Dialog.Content class="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
 		<Dialog.Header class="shrink-0 border-b px-6 py-4">
 			<Dialog.Title class="text-base font-medium">
-				{editing ? `Links of ${editing.asset_name}` : 'Attach assets from the Assets Manager'}
+				{editing
+					? `Links of ${editing.asset_name}${editing.customer_name ? ` — ${editing.customer_name}` : ''}`
+					: 'Attach assets from the Assets Manager'}
 			</Dialog.Title>
 			<Dialog.Description class="text-xs">
 				{editing
@@ -258,6 +260,9 @@
 										class="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-1.5 py-0.5 text-xs"
 									>
 										{a.name}
+										{#if a.client?.customer_name}
+											<span class="text-muted-foreground">· {a.client.customer_name}</span>
+										{/if}
 										<button
 											type="button"
 											class="text-muted-foreground hover:text-foreground"
@@ -303,7 +308,10 @@
 									{#if a.ip}
 										<span class="shrink-0 font-mono text-2xs text-muted-foreground">{a.ip}</span>
 									{/if}
-									<span class="w-28 shrink-0 truncate text-right text-muted-foreground">
+									<span
+										class="w-28 shrink-0 truncate text-right text-muted-foreground"
+										title={a.client?.customer_name ?? undefined}
+									>
 										{a.client?.customer_name ?? ''}
 									</span>
 								</label>

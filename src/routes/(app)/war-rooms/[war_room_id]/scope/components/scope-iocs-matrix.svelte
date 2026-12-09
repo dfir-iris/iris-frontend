@@ -1,6 +1,7 @@
 <!--
   IOC presence matrix: one row per distinct indicator (same value, case
-  and whitespace aside, whatever type each case filed it under), one
+  and whitespace aside, whatever type each case filed it under), a
+  "War room" column for the IOCs the room holds itself (no case), one
   column per readable attached case, a check where the case holds it.
   Past CASE_COLUMNS_MAX cases the per-case columns collapse into one
   "N / M" column whose popover lists present and missing cases, so the
@@ -8,13 +9,14 @@
 -->
 <script lang="ts">
 	import { caseNameWithoutNumber, caseNumberedName } from '$lib/utils/case-name';
-	import { Building2, Check, Plus, Send } from 'lucide-svelte';
+	import { Building2, Check, Loader2, Pencil, Plus, Send, Trash2 } from 'lucide-svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import type { ScopeCase } from '$lib/services/war-room-scope.service';
 	import {
 		SELECT_CHECKBOX_CLASS,
 		distinctCustomers,
+		iocRowCopies,
 		iocTypeNames,
 		missingCaseIds,
 		showCaseColumns,
@@ -30,9 +32,25 @@
 		canWrite: boolean;
 		/** Push the row's IOC into the given cases (pre-selected in the dialog). */
 		onPush: (row: IocRow, caseIds: number[]) => void;
+		/** Edit a copy of the row's IOC (the room's or a case's). */
+		onEdit: (row: IocRow) => void;
+		/** Remove the room's own IOC; the case copies stay. */
+		onRemoveFromRoom: (row: IocRow) => void;
+		/** Key of the row whose room IOC is being removed. */
+		removingKey?: string | null;
 	};
 
-	let { rows, cases, selected, onSelectionChange, canWrite, onPush }: Props = $props();
+	let {
+		rows,
+		cases,
+		selected,
+		onSelectionChange,
+		canWrite,
+		onPush,
+		onEdit,
+		onRemoveFromRoom,
+		removingKey = null
+	}: Props = $props();
 
 	const TH = 'h-10 px-2 text-left align-middle text-xs font-medium text-muted-foreground';
 	const TD = 'px-2 py-1.5 align-middle';
@@ -95,6 +113,9 @@
 				<th class={TH}>Value</th>
 				<th class={TH}>Type</th>
 				<th class={TH}>TLP</th>
+				<th class={`${TH} text-center`} title="IOCs the war room holds itself, without any case">
+					War room
+				</th>
 				{#if columns}
 					{#each cases as c (c.case_id)}
 						<th class={`${TH} text-center`} title={caseNumberedName(c.case_id, c.case_name)}>
@@ -108,7 +129,7 @@
 					<th class={TH}>Cases</th>
 				{/if}
 				<th class={TH}>Customers</th>
-				<th class={`${TH} w-10`}><span class="sr-only">Actions</span></th>
+				<th class={`${TH} w-px`}><span class="sr-only">Actions</span></th>
 			</tr>
 		</thead>
 		<tbody class="[&_tr:last-child]:border-0">
@@ -138,7 +159,9 @@
 							<p class="truncate text-2xs text-muted-foreground">{row.first.ioc_description}</p>
 						{/if}
 					</td>
-					<td class={`${TD} text-xs text-muted-foreground`}>{iocTypeNames(row.items) || '—'}</td>
+					<td class={`${TD} text-xs text-muted-foreground`}>
+						{iocTypeNames(iocRowCopies(row)) || '—'}
+					</td>
 					<td class={TD}>
 						{#if row.first.tlp_name}
 							<span
@@ -151,6 +174,25 @@
 							</span>
 						{:else}
 							<span class="text-xs text-muted-foreground">—</span>
+						{/if}
+					</td>
+					<td class={`${TD} text-center`}>
+						{#if row.room}
+							<span
+								class="mx-auto flex h-6 w-6 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-sm"
+								role="img"
+								aria-label="Held by the war room"
+								title={row.room.created_by_name
+									? `Held by the war room — added by ${row.room.created_by_name}`
+									: 'Held by the war room'}
+								data-testid="scope-ioc-room"
+							>
+								<Check class="h-4 w-4" strokeWidth={3} aria-hidden="true" />
+							</span>
+						{:else}
+							<span class="text-xs text-muted-foreground/40" aria-label="Not in the war room"
+								>·</span
+							>
 						{/if}
 					</td>
 					{#if !columns}
@@ -198,17 +240,52 @@
 						{/if}
 					</td>
 					<td class={TD}>
-						{#if canWrite && gapCount > 0}
-							<Button
-								variant="ghost"
-								size="icon"
-								class="h-7 w-7 text-muted-foreground"
-								onclick={() => onPush(row, missingCaseIds(row.caseIds, cases))}
-								aria-label={`Push ${row.first.ioc_value} to the ${gapCount} cases missing it`}
-								title="Push to cases missing it"
-							>
-								<Send class="h-3.5 w-3.5" />
-							</Button>
+						{#if canWrite}
+							<div class="flex items-center justify-end gap-0.5">
+								<Button
+									variant="ghost"
+									size="icon"
+									class="h-7 w-7 text-muted-foreground"
+									onclick={() => onEdit(row)}
+									aria-label={`Edit ${row.first.ioc_value}`}
+									title="Edit"
+									data-testid="scope-ioc-edit"
+								>
+									<Pencil class="h-3.5 w-3.5" />
+								</Button>
+								{#if gapCount > 0}
+									<Button
+										variant="ghost"
+										size="icon"
+										class="h-7 w-7 text-muted-foreground"
+										onclick={() => onPush(row, missingCaseIds(row.caseIds, cases))}
+										aria-label={`Push ${row.first.ioc_value} to the ${gapCount} cases missing it`}
+										title="Push to cases missing it"
+									>
+										<Send class="h-3.5 w-3.5" />
+									</Button>
+								{/if}
+								{#if row.room}
+									<Button
+										variant="ghost"
+										size="icon"
+										class="h-7 w-7 text-muted-foreground hover:text-destructive"
+										onclick={() => onRemoveFromRoom(row)}
+										disabled={removingKey !== null}
+										aria-label={`Remove ${row.first.ioc_value} from the war room`}
+										title={row.items.length
+											? 'Remove from the war room (the cases keep their copy)'
+											: 'Remove from the war room'}
+										data-testid="scope-ioc-room-remove"
+									>
+										{#if removingKey === row.key}
+											<Loader2 class="h-3.5 w-3.5 animate-spin" />
+										{:else}
+											<Trash2 class="h-3.5 w-3.5" />
+										{/if}
+									</Button>
+								{/if}
+							</div>
 						{/if}
 					</td>
 				</tr>
@@ -216,7 +293,7 @@
 			{#if rows.length === 0}
 				<tr>
 					<td
-						colspan={(columns ? cases.length : 1) + 6}
+						colspan={(columns ? cases.length : 1) + 7}
 						class="p-6 text-center text-sm text-muted-foreground"
 					>
 						No IOC matches.

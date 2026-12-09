@@ -8,10 +8,13 @@
   ever returns cases the caller can read; writes are re-checked per case
   (full access + attached) and come back as one result per case.
   Registry assets (Assets Manager) can also be attached to the scope
-  without being in a case, optionally linked to a case and/or a
-  vulnerability.
-  The Customers tab lists the customers of those cases with their totals;
-  the assets can be filtered on one customer.
+  without being in a case — or created there for a customer —, optionally
+  linked to a case and/or a vulnerability. Likewise, IOCs can be kept by
+  the war room itself, without any case, and pushed to cases later: a room
+  can be worked without creating cases.
+  The Customers tab lists the customers of those cases and of those
+  registry assets with their totals; the assets can be filtered on one
+  customer.
   Assets and IOCs are paged server-side (with per-case totals) so a room
   with hundreds of cases and thousands of objects stays responsive;
   selections survive page changes.
@@ -67,6 +70,7 @@
 		type ScopeAssetCaseTotals,
 		type ScopeAssetPage,
 		type ScopeCase,
+		type ScopeCustomer,
 		type ScopeCustomerSummary,
 		type ScopeExportFormat,
 		type ScopeFlagAction,
@@ -83,7 +87,8 @@
 	import ScopeFlagDialog from './components/scope-flag-dialog.svelte';
 	import ScopeStatusMenu from './components/scope-status-menu.svelte';
 	import ScopePushDialog from './components/scope-push-dialog.svelte';
-	import ScopeAddDialog from './components/scope-add-dialog.svelte';
+	import ScopeAddDialog, { type AddTarget } from './components/scope-add-dialog.svelte';
+	import ScopeIocEditDialog from './components/scope-ioc-edit-dialog.svelte';
 	import ScopePager from './components/scope-pager.svelte';
 	import ScopeVulnerabilitiesMatrix from './components/scope-vulnerabilities-matrix.svelte';
 	import ScopeRecordVulnerabilityDialog from './components/scope-record-vulnerability-dialog.svelte';
@@ -362,13 +367,14 @@
 		if (res.ok && res.data && typeof res.data !== 'string') {
 			iocsRes = res.data;
 			cases = res.data.cases ?? cases;
-			for (const r of buildIocRows(res.data.data)) iocRowCache.set(r.key, r);
+			const rows = buildIocRows(res.data.data, res.data.room_iocs, res.data.group_keys);
+			for (const r of rows) iocRowCache.set(r.key, r);
 			if (prune) {
-				const keys = new Set(res.data.data.map((i) => i.group_key));
+				const keys = new Set(rows.map((r) => r.key));
 				selectedIocs = selectedIocs.filter((k) => keys.has(k));
 			}
 			const total = res.data.total ?? 0;
-			if (res.data.data.length === 0 && iocsPage > 1 && total > 0) {
+			if (rows.length === 0 && iocsPage > 1 && total > 0) {
 				iocsPage = Math.max(1, Math.ceil(total / PER_PAGE));
 				void loadIocs();
 			}
@@ -666,19 +672,25 @@
 			: undefined
 	);
 	const vulnIdentifiers = $derived(scopeVulnIdentifiers(assets));
-	const iocRows = $derived<IocRow[]>(buildIocRows(iocsRes?.data ?? []));
-	// Customers of the attached cases, for the assets filter.
+	const iocRows = $derived<IocRow[]>(
+		buildIocRows(iocsRes?.data ?? [], iocsRes?.room_iocs, iocsRes?.group_keys)
+	);
+	// Customers of the attached cases and of the registry assets in scope.
+	const scopeCustomers = $derived.by((): ScopeCustomer[] => {
+		const names = new Map<number, string>();
+		for (const c of [...customers, ...cases]) {
+			if (c.customer_id !== null && !names.has(c.customer_id)) {
+				names.set(c.customer_id, c.customer_name ?? `Customer #${c.customer_id}`);
+			}
+		}
+		return [...names].map(([customer_id, customer_name]) => ({ customer_id, customer_name }));
+	});
+	// For the assets filter.
 	const customerFilterItems = $derived([
 		{ value: 'all', label: 'All customers' },
-		...[
-			...new Map(
-				cases
-					.filter((c) => c.customer_id !== null)
-					.map((c) => [c.customer_id as number, c.customer_name ?? `Customer #${c.customer_id}`])
-			)
-		]
-			.sort((a, b) => a[1].localeCompare(b[1]))
-			.map(([id, name]) => ({ value: String(id), label: name }))
+		...[...scopeCustomers]
+			.sort((a, b) => a.customer_name.localeCompare(b.customer_name))
+			.map((c) => ({ value: String(c.customer_id), label: c.customer_name }))
 	]);
 	const caseFilterItems = $derived([
 		{ value: 'all', label: 'All cases' },
@@ -859,31 +871,79 @@
 		pushOpen = true;
 	};
 
+	// An indicator the room holds is pushed from the room's copy, the
+	// others from their first case copy.
 	const openIocPush = (rows: IocRow[], initial: number[] = []) => {
 		if (rows.length === 0) return;
-		const names = new Map(rows.map((r) => [r.first.ioc_id, r.first.ioc_value]));
+		const roomNames = new Map(
+			rows.flatMap((r) => (r.room ? [[r.room.room_ioc_id, r.first.ioc_value] as const] : []))
+		);
+		const caseNames = new Map(
+			rows.flatMap((r) =>
+				!r.room && r.items.length ? [[r.items[0].ioc_id, r.first.ioc_value] as const] : []
+			)
+		);
 		pushTitle =
 			rows.length === 1 ? `Push ${rows[0].first.ioc_value}` : `Push ${rows.length} IOCs to cases`;
-		pushDescription = 'Copies value, type, TLP, description and tags.';
+		pushDescription = roomNames.size
+			? 'Copies value, type, TLP, description and tags — from the war room copy when there is one.'
+			: 'Copies value, type, TLP, description and tags.';
 		pushSources = rows.flatMap((r) => r.items);
 		pushInitial = initial;
 		pushDisabled = rows.length === 1 ? [...rows[0].caseIds] : [];
 		pushDisabledNote = 'already there';
 		pushRun = async (caseIds) => {
-			const res = await WarRoomScopeService.pushIocs(warRoomId, {
-				ioc_ids: rows.map((r) => r.first.ioc_id),
-				case_ids: caseIds
-			});
-			if (!res.ok || !res.data || typeof res.data === 'string') {
-				pushFailed(errorMessage(res, 'The server refused the request.'));
-				return null;
+			const out: ScopeOutcome[] = [];
+			if (roomNames.size) {
+				const res = await WarRoomScopeService.pushRoomIocs(warRoomId, {
+					room_ioc_ids: [...roomNames.keys()],
+					case_ids: caseIds
+				});
+				if (!res.ok || !res.data || typeof res.data === 'string') {
+					pushFailed(errorMessage(res, 'The server refused the request.'));
+					return null;
+				}
+				out.push(
+					...res.data.results.map((r) => ({
+						case_id: r.case_id,
+						status: r.status,
+						label: roomNames.get(r.room_ioc_id ?? -1) ?? `IOC #${r.room_ioc_id}`,
+						message: r.message
+					}))
+				);
 			}
-			return res.data.results.map((r) => ({
-				case_id: r.case_id,
-				status: r.status,
-				label: names.get(r.ioc_id ?? -1) ?? `IOC #${r.ioc_id}`,
-				message: r.message
-			}));
+			if (caseNames.size) {
+				const res = await WarRoomScopeService.pushIocs(warRoomId, {
+					ioc_ids: [...caseNames.keys()],
+					case_ids: caseIds
+				});
+				if (!res.ok || !res.data || typeof res.data === 'string') {
+					const message = errorMessage(res, 'The server refused the request.');
+					// The room IOCs went through: show what they did.
+					if (out.length === 0) {
+						pushFailed(message);
+						return null;
+					}
+					out.push(
+						...caseIds.map((case_id) => ({
+							case_id,
+							status: 'error',
+							label: `${caseNames.size} case ${caseNames.size === 1 ? 'IOC' : 'IOCs'}`,
+							message
+						}))
+					);
+					return out;
+				}
+				out.push(
+					...res.data.results.map((r) => ({
+						case_id: r.case_id,
+						status: r.status,
+						label: caseNames.get(r.ioc_id ?? -1) ?? `IOC #${r.ioc_id}`,
+						message: r.message
+					}))
+				);
+			}
+			return out;
 		};
 		pushAfter = () => {
 			selectedIocs = [];
@@ -909,9 +969,68 @@
 		addOpen = true;
 	};
 
-	const afterAdd = () => {
-		if (addKind === 'asset') void loadAssets();
-		else void loadIocs();
+	const afterAdd = (target: AddTarget) => {
+		if (target === 'registry') {
+			void loadAttached();
+			void loadCustomers();
+		} else if (addKind === 'asset') {
+			void loadAssets();
+		} else {
+			void loadIocs();
+		}
+	};
+
+	// A registry asset is created for a customer of the scope, or for any
+	// customer with `customers_read`.
+	const canCreateRegistry = $derived(
+		canWrite && attachedAllowed && userCtx?.can('asset_manager_write') === true
+	);
+	const canListCustomers = $derived(userCtx?.can('customers_read') === true);
+
+	// --- IOCs: edit, remove from the room ---------------------------------
+	// A row whose copies changed (its key may have, with the value) leaves
+	// the selection: it is re-read with the page.
+	const forgetIocRow = (key: string) => {
+		iocRowCache.delete(key);
+		selectedIocs = selectedIocs.filter((k) => k !== key);
+	};
+
+	let editIocOpen = $state(false);
+	let editIocRow = $state<IocRow | null>(null);
+	const openIocEdit = (row: IocRow) => {
+		editIocRow = row;
+		editIocOpen = true;
+	};
+	const afterIocEdit = () => {
+		if (editIocRow) forgetIocRow(editIocRow.key);
+		void loadIocs();
+	};
+
+	let removingIocKey = $state<string | null>(null);
+	const removeRoomIoc = async (row: IocRow) => {
+		const room = row.room;
+		if (!room || removingIocKey !== null) return;
+		const kept = row.items.length
+			? ` The ${row.items.length === 1 ? 'copy' : 'copies'} in cases ${row.items.length === 1 ? 'is' : 'are'} kept.`
+			: '';
+		if (!confirm(`Remove ${room.ioc_value} from the war room?${kept}`)) return;
+		removingIocKey = row.key;
+		try {
+			const res = await WarRoomScopeService.deleteRoomIoc(warRoomId, room.room_ioc_id);
+			if (res.ok) {
+				toast({ title: `${room.ioc_value} removed from the war room`, variant: 'success' });
+				forgetIocRow(row.key);
+				void loadIocs();
+			} else if (res.status !== 403) {
+				toast({
+					title: 'Could not remove the IOC',
+					description: errorMessage(res, 'The server refused the request.'),
+					variant: 'destructive'
+				});
+			}
+		} finally {
+			removingIocKey = null;
+		}
 	};
 
 	// --- Vulnerabilities: catalogue entry + record on assets -------------
@@ -1132,6 +1251,7 @@
 			return { rows: res.data.data, total: res.data.total ?? 0 };
 		});
 
+	// Pages are over indicators: each one is merged on its own.
 	const fetchAllIocs = () =>
 		fetchPages(EXPORT_PER_PAGE, async (p) => {
 			const res = await WarRoomScopeService.listIocs(warRoomId, {
@@ -1141,7 +1261,10 @@
 				per_page: EXPORT_PER_PAGE
 			});
 			if (!res.ok || !res.data || typeof res.data === 'string') return null;
-			return { rows: res.data.data, total: res.data.total ?? 0 };
+			return {
+				rows: buildIocRows(res.data.data, res.data.room_iocs, res.data.group_keys),
+				total: res.data.total ?? 0
+			};
 		});
 
 	const fetchAllVulnerabilities = () =>
@@ -1177,17 +1300,17 @@
 				columns: iocExportColumns(listedCases),
 				visible: iocRows,
 				countAll: iocsRes?.total ?? iocRows.length,
-				fetchAll: async () => {
-					const all = await fetchAllIocs();
-					return all && buildIocRows(all);
-				}
+				fetchAll: fetchAllIocs
 			});
 		}
 		if (tab === 'customers') {
 			return gridExport({
 				grid: 'customers',
 				noun: 'customers',
-				columns: customerExportColumns(canReadVulns),
+				columns: customerExportColumns(
+					canReadVulns,
+					customers.some((c) => c.registry_assets !== undefined)
+				),
 				visible: customers,
 				countAll: customers.length,
 				showScope: false
@@ -1289,8 +1412,8 @@
 		<div>
 			<h2 class="text-lg font-semibold">Scope</h2>
 			<p class="text-xs text-muted-foreground">
-				Assets and IOCs across every attached case you can access. Set flags in bulk and push
-				objects to the cases missing them.
+				Assets and IOCs across every attached case you can access, plus those the war room holds
+				without a case. Set flags in bulk and push objects to the cases missing them.
 			</p>
 		</div>
 		{#if canWrite}
@@ -1387,7 +1510,7 @@
 							Blocklist
 						</p>
 						<p class="mt-1 text-2xs text-muted-foreground">
-							Every IOC you can see in the attached cases, deduplicated.
+							Every IOC of the war room and of the attached cases you can see, deduplicated.
 						</p>
 						<label class="mt-3 flex items-center gap-2 text-xs" for="scope-export-red">
 							<Checkbox
@@ -1746,7 +1869,8 @@
 			<div class="flex flex-1 flex-col items-center justify-center gap-2 text-center">
 				<p class="text-sm text-muted-foreground">
 					No attached case you can access. Attach cases from the Cases tab first{#if attachedAllowed && canWrite},
-						or attach assets from the Assets Manager{/if}.
+						or attach assets from the Assets Manager{#if canCreateRegistry}
+							— or create them there with Add asset{/if}{/if}.
 				</p>
 			</div>
 		{:else if assetView === 'board'}
@@ -1830,11 +1954,16 @@
 					<Skeleton class="h-10 w-full" />
 				{/each}
 			</div>
-		{:else if cases.length === 0}
+		{:else if cases.length === 0 && iocRows.length === 0 && debouncedSearch.trim() === ''}
 			<div class="flex flex-1 flex-col items-center justify-center gap-2 text-center">
 				<p class="text-sm text-muted-foreground">
-					No attached case you can access. Attach cases from the Cases tab first.
+					No IOC in the war room nor in an attached case you can access.
 				</p>
+				{#if canWrite}
+					<p class="text-xs text-muted-foreground">
+						Add one with Add IOC — no case needed — or attach cases from the Cases tab.
+					</p>
+				{/if}
 			</div>
 		{:else}
 			<ScopeIocsMatrix
@@ -1844,6 +1973,9 @@
 				onSelectionChange={(next) => (selectedIocs = next)}
 				{canWrite}
 				onPush={(row, ids) => openIocPush([row], ids)}
+				onEdit={openIocEdit}
+				onRemoveFromRoom={removeRoomIoc}
+				removingKey={removingIocKey}
 			/>
 			{#if iocsRes}
 				<ScopePager
@@ -1982,7 +2114,10 @@
 		{cases}
 		editing={attachEditing}
 		showVulnerabilities={canReadVulns}
-		onDone={() => void loadAttached()}
+		onDone={() => {
+			void loadAttached();
+			void loadCustomers();
+		}}
 	/>
 {/if}
 
@@ -1996,9 +2131,23 @@
 	{analysisStatuses}
 	{iocTypes}
 	{tlps}
+	{canCreateRegistry}
+	{scopeCustomers}
+	{canListCustomers}
 	onDone={afterAdd}
 	onStaged={() => {
 		void loadStaging();
 		selectTab('staging');
 	}}
 />
+
+{#if canWrite}
+	<ScopeIocEditDialog
+		bind:open={editIocOpen}
+		{warRoomId}
+		row={editIocRow}
+		{iocTypes}
+		{tlps}
+		onSaved={afterIocEdit}
+	/>
+{/if}
