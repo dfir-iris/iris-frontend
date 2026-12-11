@@ -190,4 +190,28 @@ describe('ApiService', () => {
 		expect(result.status).toBe(500);
 		expect(result.data).toEqual({ error: 'boom' });
 	});
+
+	// The backend's not-found and deleted responses have no body but are
+	// labelled JSON. Parsing them threw, and the caller got a status-0
+	// network error reading "JSON.parse: unexpected end of data".
+	const emptyJsonResponse = (status: number) =>
+		new Response(null, { status, headers: { 'content-type': 'application/json' } });
+
+	it('keeps the status of a bodiless JSON 404', async () => {
+		mockFetch.mockResolvedValueOnce(emptyJsonResponse(404));
+
+		const result = await ApiService.get('/assets/5/comments');
+
+		expect(result).toEqual(expect.objectContaining({ ok: false, status: 404, data: null }));
+		expect(result.error).toBeUndefined();
+	});
+
+	it('reads a bodiless JSON 204 as success', async () => {
+		mockFetch.mockResolvedValueOnce(emptyJsonResponse(204));
+
+		const result = await ApiService.post('/test-endpoint', {});
+
+		expect(result).toEqual(expect.objectContaining({ ok: true, status: 204, data: null }));
+		expect(result.error).toBeUndefined();
+	});
 });
