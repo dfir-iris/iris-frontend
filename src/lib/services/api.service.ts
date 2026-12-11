@@ -291,7 +291,12 @@ export class ApiService {
 					const contentType = response.headers.get('Content-Type');
 
 					if (contentType && contentType.includes('application/json')) {
-						responseData = await response.json();
+						// The backend labels its bodiless 404 / 204 as JSON.
+						// `response.json()` throws on those, which turned a
+						// plain "not found" into a status-0 network error
+						// carrying a JSON.parse message.
+						const text = await response.text();
+						responseData = text ? JSON.parse(text) : null;
 					} else {
 						responseData = await response.text();
 					}

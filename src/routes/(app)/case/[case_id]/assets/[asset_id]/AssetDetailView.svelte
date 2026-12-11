@@ -9,7 +9,7 @@
   asset is gone (navigate back to the list, close the dialog, etc).
 -->
 <script lang="ts">
-	import { getContext } from 'svelte';
+	import { getContext, untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import {
 		ChevronDownIcon,
@@ -358,11 +358,16 @@
 
 	// Re-fetch whenever the assetId prop changes (covers route param changes
 	// and dialog reuse where the same component instance switches assets).
+	// Only on that: getAsset reads byId[assetId], so a tracked load re-ran
+	// when a delete dropped the asset from the store, fetched it again
+	// mid-DELETE and put it back, and every tab re-fetched a deleted asset.
 	$effect(() => {
 		void assetId;
-		loadAsset();
-		timelineCount = null;
-		void loadTimelineCount();
+		untrack(() => {
+			loadAsset();
+			timelineCount = null;
+			void loadTimelineCount();
+		});
 	});
 
 	// Separate from the effect above so permissions landing after mount
