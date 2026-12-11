@@ -124,6 +124,9 @@ export interface PendingToolCall {
  * Aggregate token/context stats for a conversation, emitted by the
  * backend on every `assistant_end` and included on the conversation GET.
  *
+ * `prompt_tokens_total` counts whole prompts, the part the provider read
+ * from its prompt cache (`cache_read_tokens_total`) included.
+ *
  * `avg_context_size` is the mean of `prompt_tokens` across all egress
  * rows for the conversation — i.e. the average size of the payload
  * shipped to the provider per turn. Grows monotonically as history
