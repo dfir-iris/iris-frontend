@@ -53,7 +53,12 @@
 	};
 
 	const refresh = async () => {
-		const res = await CommentsService.list('evidences', evidence.id);
+		const evidenceId = evidence?.id;
+		if (evidenceId === undefined) return;
+
+		const res = await CommentsService.list('evidences', evidenceId);
+		// The evidence may have been switched or deleted while this was in flight.
+		if (evidence?.id !== evidenceId) return;
 		if (!res.ok) {
 			showError('Failed to load comments', res.error?.message);
 			return;
@@ -62,11 +67,11 @@
 		const data = res.data;
 		comments = data && typeof data === 'object' && Array.isArray(data.data) ? data.data : [];
 
-		lastLoadedEvidenceId = evidence.id;
+		lastLoadedEvidenceId = evidenceId;
 
 		await scrollToBottom();
 
-		onRefresh();
+		if (evidence?.id === evidenceId) onRefresh();
 	};
 
 	const saveComment = async () => {
