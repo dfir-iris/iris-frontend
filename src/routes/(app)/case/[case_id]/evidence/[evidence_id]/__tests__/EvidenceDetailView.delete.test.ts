@@ -19,9 +19,13 @@
  */
 
 /**
- * The comments requested when an evidence item opened could come back after
- * it was deleted, and read `evidence.id` off the now undefined prop — the same
- * unhandled rejection as #1177 for assets.
+ * Deleting an evidence item fetched it again while the DELETE was in flight:
+ * the load effect read `byId[evidenceId]` through `getEvidence`, so the
+ * optimistic removal re-ran it and put the evidence back in the store.
+ *
+ * The comments requested when an evidence item opened could also come back
+ * after it was deleted, and read `evidence.id` off the now undefined prop —
+ * the same unhandled rejection as #1177 for assets.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -142,6 +146,33 @@ afterEach(() => {
 });
 
 describe('EvidenceDetailView on delete', () => {
+	it('does not fetch the evidence again while it is being deleted', async () => {
+		// Every other tab's request: an empty, successful page.
+		stubEmptyFetch();
+		const get = vi.spyOn(CaseEvidencesService, 'get').mockResolvedValue(ok(evidence));
+		vi.spyOn(CaseEvidencesService, 'list').mockResolvedValue(
+			ok({ data: [], total: 0, current_page: 1, next_page: null, last_page: 1 })
+		);
+		let finishDelete = () => {};
+		vi.spyOn(CaseEvidencesService, 'remove').mockReturnValue(
+			new Promise((resolve) => (finishDelete = () => resolve(ok('', 204))))
+		);
+
+		const caseEvidences = await renderView();
+		expect(get).toHaveBeenCalledOnce();
+
+		const commentsList = vi.spyOn(CommentsService, 'list');
+		const removed = caseEvidences.removeEvidence(evidence.id);
+		await flush();
+		finishDelete();
+		expect(await removed).toBe(true);
+		await flush();
+
+		expect(get).toHaveBeenCalledOnce();
+		expect(caseEvidences.byId[evidence.id]).toBeUndefined();
+		expect(commentsList).not.toHaveBeenCalled();
+	});
+
 	it('ignores the comments that land after the delete', async () => {
 		stubEmptyFetch();
 		// Once the evidence is deleted the server no longer has it.

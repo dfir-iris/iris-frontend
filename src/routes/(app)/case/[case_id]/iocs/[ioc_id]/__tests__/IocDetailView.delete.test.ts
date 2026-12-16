@@ -19,9 +19,13 @@
  */
 
 /**
- * The comments requested when an IOC opened could come back after the IOC
- * was deleted, and read `ioc.ioc_id` off the now undefined prop — the same
- * unhandled rejection as #1177 for assets.
+ * Deleting an IOC fetched it again while the DELETE was in flight: the load
+ * effect read `byId[iocId]` through `getIoc`, so the optimistic removal
+ * re-ran it and put the IOC back in the store.
+ *
+ * The comments requested when an IOC opened could also come back after the
+ * IOC was deleted, and read `ioc.ioc_id` off the now undefined prop — the
+ * same unhandled rejection as #1177 for assets.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -147,6 +151,33 @@ afterEach(() => {
 });
 
 describe('IocDetailView on delete', () => {
+	it('does not fetch the IOC again while it is being deleted', async () => {
+		// Every other tab's request: an empty, successful page.
+		stubEmptyFetch();
+		const get = vi.spyOn(CaseIocsService, 'get').mockResolvedValue(ok(ioc));
+		vi.spyOn(CaseIocsService, 'list').mockResolvedValue(
+			ok({ data: [], total: 0, current_page: 1, next_page: null, last_page: 1 })
+		);
+		let finishDelete = () => {};
+		vi.spyOn(CaseIocsService, 'remove').mockReturnValue(
+			new Promise((resolve) => (finishDelete = () => resolve(ok('', 204))))
+		);
+
+		const caseIocs = await renderView();
+		expect(get).toHaveBeenCalledOnce();
+
+		const commentsList = vi.spyOn(CommentsService, 'list');
+		const removed = caseIocs.removeIoc(ioc.ioc_id);
+		await flush();
+		finishDelete();
+		expect(await removed).toBe(true);
+		await flush();
+
+		expect(get).toHaveBeenCalledOnce();
+		expect(caseIocs.byId[ioc.ioc_id]).toBeUndefined();
+		expect(commentsList).not.toHaveBeenCalled();
+	});
+
 	it('ignores the comments that land after the delete', async () => {
 		stubEmptyFetch();
 		// Once the IOC is deleted the server no longer has it.

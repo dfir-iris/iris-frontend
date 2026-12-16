@@ -9,7 +9,7 @@
   IOC is gone (navigate to the list, close the dialog, etc).
 -->
 <script lang="ts">
-	import { getContext } from 'svelte';
+	import { getContext, untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import {
 		AlertTriangleIcon,
@@ -237,9 +237,12 @@
 		onAfterDelete?.();
 	};
 
+	// Re-fetch whenever the iocId prop changes, and only then: getIoc reads
+	// byId[iocId], so a tracked load re-ran when a delete dropped the IOC
+	// from the store, fetched it again mid-DELETE and put it back.
 	$effect(() => {
 		void iocId;
-		loadIoc();
+		untrack(() => loadIoc());
 	});
 
 	onMount(() => {

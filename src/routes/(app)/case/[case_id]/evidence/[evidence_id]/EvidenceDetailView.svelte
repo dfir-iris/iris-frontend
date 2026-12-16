@@ -5,7 +5,7 @@
     - the EvidenceDetailDialog (modal opened from mention chips)
 -->
 <script lang="ts">
-	import { getContext } from 'svelte';
+	import { getContext, untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import {
 		AlertTriangleIcon,
@@ -224,9 +224,12 @@
 		onAfterDelete?.();
 	};
 
+	// Re-fetch whenever the evidenceId prop changes, and only then: getEvidence
+	// reads byId[evidenceId], so a tracked load re-ran when a delete dropped
+	// the evidence from the store, fetched it again mid-DELETE and put it back.
 	$effect(() => {
 		void evidenceId;
-		loadEvidence();
+		untrack(() => loadEvidence());
 	});
 
 	onMount(() => {

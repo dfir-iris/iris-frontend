@@ -5,7 +5,7 @@
     - the TaskDetailDialog (modal opened from mention chips)
 -->
 <script lang="ts">
-	import { getContext } from 'svelte';
+	import { getContext, untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import {
 		AlertTriangleIcon,
@@ -228,9 +228,12 @@
 		onAfterDelete?.();
 	};
 
+	// Re-fetch whenever the taskId prop changes, and only then: getTask reads
+	// byId[taskId], so a tracked load re-ran when a delete dropped the task
+	// from the store, fetched it again mid-DELETE and put it back.
 	$effect(() => {
 		void taskId;
-		loadTask();
+		untrack(() => loadTask());
 	});
 
 	onMount(() => {
