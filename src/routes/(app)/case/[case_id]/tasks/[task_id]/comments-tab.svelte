@@ -49,7 +49,12 @@
 	};
 
 	const refresh = async () => {
-		const res = await CommentsService.list('tasks', task.id);
+		const taskId = task?.id;
+		if (taskId === undefined) return;
+
+		const res = await CommentsService.list('tasks', taskId);
+		// The task may have been switched or deleted while this was in flight.
+		if (task?.id !== taskId) return;
 		if (!res.ok) {
 			showError('Failed to load comments', res.error?.message);
 			return;
@@ -58,11 +63,11 @@
 		const data = res.data;
 		comments = data && typeof data === 'object' && Array.isArray(data.data) ? data.data : [];
 
-		lastLoadedTaskId = task.id;
+		lastLoadedTaskId = taskId;
 
 		await scrollToBottom();
 
-		onRefresh();
+		if (task?.id === taskId) onRefresh();
 	};
 
 	const saveComment = async () => {

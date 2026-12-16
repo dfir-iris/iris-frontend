@@ -319,16 +319,21 @@
 			const res =
 				payload.mode === 'new'
 					? await AlertClustersService.escalate(cluster.cluster_id, {
+							template_id: payload.template_id ?? undefined,
 							case_title: payload.case_title,
 							note: payload.note || undefined,
 							import_as_event: payload.import_as_event,
-							case_tags: payload.case_tags || undefined
+							case_tags: payload.case_tags || undefined,
+							iocs_import_list: payload.iocs_import_list,
+							assets_import_list: payload.assets_import_list
 						})
 					: await AlertClustersService.merge(cluster.cluster_id, {
 							target_case_id: payload.target_case_id,
 							note: payload.note || undefined,
 							import_as_event: payload.import_as_event,
-							case_tags: payload.case_tags || undefined
+							case_tags: payload.case_tags || undefined,
+							iocs_import_list: payload.iocs_import_list,
+							assets_import_list: payload.assets_import_list
 						});
 			const body = res.data && typeof res.data === 'object' ? res.data : null;
 			if (res.ok && body && 'case_id' in body && body.case_id) {
@@ -1276,6 +1281,7 @@
 {#if cluster}
 	<AlertClusterEscalateDialog
 		bind:open={escalateDialogOpen}
+		alertClusterId={cluster.cluster_id}
 		alertClusterTitle={cluster.cluster_title}
 		alertClusterDescription={cluster.cluster_description ?? ''}
 		alertClusterCustomerId={cluster.cluster_customer_id ?? null}

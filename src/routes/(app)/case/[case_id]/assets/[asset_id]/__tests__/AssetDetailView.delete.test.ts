@@ -30,6 +30,7 @@ vi.mock('$lib/stores/custom-attributes.store.svelte', async (importOriginal) => 
 const { render } = await import('@testing-library/svelte');
 const { tick } = await import('svelte');
 const { CaseAssetsService } = await import('$lib/services/case-assets.service');
+const { AssetFlagsService } = await import('$lib/services/asset-flags.service');
 const { CommentsService } = await import('$lib/services/comments.service');
 const { CASE_ASSETS_CTX, createCaseAssetsContext } = await import(
 	'$lib/contexts/case-assets.context.svelte'
@@ -94,6 +95,25 @@ const flush = async () => {
 	for (let i = 0; i < 10; i++) await tick();
 };
 
+// A request the test answers when it chooses.
+const deferred = <T>() => {
+	let resolve = (_: T) => {};
+	const promise = new Promise<T>((done) => (resolve = done));
+	return { promise, resolve };
+};
+
+const stubEmptyFetch = () =>
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(
+			async () =>
+				new Response(JSON.stringify({ data: [] }), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				})
+		)
+	);
+
 const renderView = async () => {
 	const caseAssets = createCaseAssetsContext(() => 1);
 	render(AssetDetailView, {
@@ -116,16 +136,7 @@ afterEach(() => {
 describe('AssetDetailView on delete', () => {
 	it('does not fetch the asset again while it is being deleted', async () => {
 		// Every other tab's request: an empty, successful page.
-		vi.stubGlobal(
-			'fetch',
-			vi.fn(
-				async () =>
-					new Response(JSON.stringify({ data: [] }), {
-						status: 200,
-						headers: { 'Content-Type': 'application/json' }
-					})
-			)
-		);
+		stubEmptyFetch();
 		const get = vi.spyOn(CaseAssetsService, 'get').mockResolvedValue(ok(asset));
 		vi.spyOn(CaseAssetsService, 'list').mockResolvedValue(
 			ok({ data: [], total: 0, current_page: 1, next_page: null, last_page: 1 })
@@ -148,5 +159,42 @@ describe('AssetDetailView on delete', () => {
 		expect(get).toHaveBeenCalledOnce();
 		expect(caseAssets.byId[asset.asset_id]).toBeUndefined();
 		expect(commentsList).not.toHaveBeenCalled();
+	});
+
+	// #1177: the flag history and comments requests sent on load came back
+	// after the asset was gone and read `asset.asset_id` off the now
+	// undefined prop, leaving two unhandled rejections.
+	it('ignores the flag history and comments that land after the delete', async () => {
+		stubEmptyFetch();
+		vi.spyOn(CaseAssetsService, 'get').mockResolvedValue(ok(asset));
+		vi.spyOn(CaseAssetsService, 'list').mockResolvedValue(
+			ok({ data: [], total: 0, current_page: 1, next_page: null, last_page: 1 })
+		);
+		vi.spyOn(CaseAssetsService, 'remove').mockResolvedValue(ok('', 204));
+		const history = deferred<never>();
+		const historyCall = vi.spyOn(AssetFlagsService, 'history').mockReturnValue(history.promise);
+		const comments = deferred<never>();
+		const commentsCall = vi.spyOn(CommentsService, 'list').mockReturnValue(comments.promise);
+
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown) => unhandled.push(reason);
+		process.on('unhandledRejection', onUnhandled);
+		try {
+			const caseAssets = await renderView();
+			expect(historyCall).toHaveBeenCalled();
+			expect(commentsCall).toHaveBeenCalled();
+
+			expect(await caseAssets.removeAsset(asset.asset_id)).toBe(true);
+			await flush();
+			history.resolve(ok([]));
+			comments.resolve(ok({ data: [] }));
+			await flush();
+			// Node reports unhandled rejections once the microtasks drain.
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		} finally {
+			process.off('unhandledRejection', onUnhandled);
+		}
+
+		expect(unhandled).toEqual([]);
 	});
 });

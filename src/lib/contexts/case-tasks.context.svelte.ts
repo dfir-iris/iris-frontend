@@ -189,14 +189,58 @@ export const createCaseTasksContext = (getCaseId: () => number | null) => {
 		return null;
 	};
 
-	const patchTask = async (
+	/**
+	 * The task PUT replaces the whole task and rejects a body without its
+	 * title, status and assignees, even when only one field changes (the
+	 * custom attributes tab, the bulk status and assignee actions). Those
+	 * are filled from the server's copy rather than the cache, so a
+	 * partial edit cannot replay a stale title or assignee list. Returns
+	 * null when the task cannot be read.
+	 */
+	const withRequiredFields = async (
+		caseId: number,
 		id: CaseTaskIdentifier,
 		body: UpdateCaseTaskBody,
+		options: ApiOptions
+	): Promise<UpdateCaseTaskBody | null> => {
+		if (
+			body.task_title !== undefined &&
+			body.task_status_id !== undefined &&
+			body.task_assignees_id !== undefined
+		) {
+			return body;
+		}
+
+		const res = await CaseTasksService.get(caseId, id, options);
+		if (!res.ok || res.error || res.data === null || typeof res.data === 'string') return null;
+
+		const current = res.data;
+		const assignees =
+			body.task_assignees_id ??
+			current.task_assignees_id ??
+			current.task_assignees?.map((assignee) => assignee.id);
+		// Unknown, and an empty list would unassign everyone.
+		if (!assignees) return null;
+
+		return {
+			...body,
+			task_title: body.task_title ?? current.task_title,
+			task_status_id: body.task_status_id ?? current.task_status_id,
+			task_assignees_id: assignees
+		};
+	};
+
+	const patchTask = async (
+		id: CaseTaskIdentifier,
+		partialBody: UpdateCaseTaskBody,
 		options: ApiOptions = {}
 	): Promise<Task | null> => {
 		const caseId = getCaseId();
 
 		if (caseId === null) return null;
+
+		const body = await withRequiredFields(caseId, id, partialBody, options);
+		if (!body) return null;
 
 		const prev = byId[id];
 		if (prev) {
@@ -216,8 +260,11 @@ export const createCaseTasksContext = (getCaseId: () => number | null) => {
 			return res.data;
 		}
 
+		// Null even though the task is still there: callers must not report
+		// a rejected save as done.
+		if (prev) byId[id] = prev;
 		await refresh(options);
-		return byId[id] ?? null;
+		return null;
 	};
 
 	const removeTask = async (id: CaseTaskIdentifier, options: ApiOptions = {}): Promise<boolean> => {

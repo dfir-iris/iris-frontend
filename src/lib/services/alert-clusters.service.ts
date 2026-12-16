@@ -29,12 +29,16 @@ export interface UpdateAlertClusterBody {
 	cluster_owner_id?: number | null;
 }
 
+// The import lists hold `ioc_uuid` / `asset_uuid` values from the
+// cluster's alerts; absent means every IOC/asset is imported.
 export interface EscalateAlertClusterBody {
 	template_id?: number;
 	case_title?: string;
 	note?: string;
 	import_as_event?: boolean;
 	case_tags?: string;
+	iocs_import_list?: string[];
+	assets_import_list?: string[];
 }
 
 export interface MergeAlertClusterBody {
@@ -42,6 +46,8 @@ export interface MergeAlertClusterBody {
 	note?: string;
 	import_as_event?: boolean;
 	case_tags?: string;
+	iocs_import_list?: string[];
+	assets_import_list?: string[];
 }
 
 export interface EscalateAlertClusterResponse {
