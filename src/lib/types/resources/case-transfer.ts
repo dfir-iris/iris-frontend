@@ -75,6 +75,10 @@ export interface BundleLookupEntry {
 	 * Absent on the target and *not* creatable (case states, review statuses and
 	 * the like drive workflow rather than labelling it). The operator must map
 	 * these to an existing row or the import is refused.
+	 *
+	 * Also set on the customer when it is not one the operator can use here —
+	 * missing or not theirs, the server does not say which — and they may not
+	 * create customers either. That one is replaced with `customer_id`.
 	 */
 	requires_decision: boolean;
 }

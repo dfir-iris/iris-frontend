@@ -162,7 +162,18 @@
 	});
 
 	const willCreate = $derived(lookupRows.filter((r) => r.entry.will_create));
-	const needsDecision = $derived(lookupRows.filter((r) => r.entry.requires_decision));
+	// The bundle's customer is chosen on the confirm step, from the customers
+	// the operator can use, rather than mapped here like a reference row.
+	const needsDecision = $derived(
+		lookupRows.filter((r) => r.entry.requires_decision && r.lookup !== 'customer')
+	);
+	// How the server reports a bundle customer that is not one the operator
+	// can use here — whether it is missing or someone else's — when they may
+	// not create customers either: the import needs a customer picked for it.
+	const customerToReplace = $derived(
+		lookupRows.find((r) => r.lookup === 'customer' && r.entry.requires_decision) ?? null
+	);
+	const customerNeedsChoice = $derived(customerToReplace !== null);
 
 	// Every principal the operator chose to `map` needs a real target, and
 	// every reference row the server refuses to invent needs a choice.
@@ -721,7 +732,7 @@
 				<div class="w-full max-w-4xl rounded-lg border p-5">
 					<h2 class="text-base font-semibold">Reference data</h2>
 
-					{#if needsDecision.length === 0 && willCreate.length === 0}
+					{#if needsDecision.length === 0 && willCreate.length === 0 && !customerNeedsChoice}
 						<p class="mt-1 text-sm text-muted-foreground">
 							Everything the bundle refers to already exists on this instance.
 						</p>
@@ -784,6 +795,17 @@
 							{/each}
 						</ul>
 					{/if}
+
+					{#if customerToReplace}
+						<div class="mt-4 flex items-start gap-2 text-xs text-muted-foreground">
+							<InfoIcon size={14} class="mt-0.5 shrink-0" />
+							<span>
+								The bundle's customer, "{customerToReplace.entry.name ??
+									customerToReplace.entry.ref}", is not one you can use on this instance — you will
+								choose the case's customer on the next step.
+							</span>
+						</div>
+					{/if}
 				</div>
 			{/if}
 
@@ -791,14 +813,19 @@
 				<div class="w-full max-w-4xl rounded-lg border p-5">
 					<h2 class="text-base font-semibold">Customer</h2>
 					<p class="mt-1 text-sm text-muted-foreground">
-						Leave this alone to keep the customer named in the bundle — it will be matched by name,
-						and created here if it doesn't exist yet.
+						{#if customerNeedsChoice}
+							The customer named in the bundle is not one you can use on this instance — choose the
+							customer this case belongs to.
+						{:else}
+							Leave this alone to keep the customer named in the bundle — it will be matched by
+							name, and created here if it doesn't exist yet.
+						{/if}
 					</p>
 					<div class="mt-3 flex items-center gap-2">
 						<CustomerPicker
 							value={customerId}
 							selectedLabel={customerLabel}
-							placeholder="Keep the bundle's customer"
+							placeholder={customerNeedsChoice ? 'Choose a customer' : "Keep the bundle's customer"}
 							disabled={busy}
 							onChange={(value, label) => {
 								customerId = value;
@@ -911,7 +938,7 @@
 						Continue
 					</Button>
 				{:else}
-					<Button onclick={applyImport} disabled={busy}>
+					<Button onclick={applyImport} disabled={busy || (customerNeedsChoice && !customerId)}>
 						{#if busy}
 							<RefreshCwIcon size={14} class="mr-2 animate-spin" />
 							Importing…
