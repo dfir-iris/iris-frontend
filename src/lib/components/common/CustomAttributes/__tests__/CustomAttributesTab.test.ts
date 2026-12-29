@@ -74,9 +74,33 @@ describe('CustomAttributesTab', () => {
 		expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
 	});
 
+	it.each([
+		['equal', valuesOf('same-key')],
+		['no', null]
+	])('drops the edit when the other object holds %s values', async (_label, existing) => {
+		const { rerender } = render(CustomAttributesTab, {
+			objectType: 'evidence',
+			objectId: 1,
+			existing,
+			onSave: vi.fn()
+		});
+		await settle();
+		const persisted = recoveryKey();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		await settle();
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'draft-for-A' } });
+
+		await rerender({ objectId: 2, existing });
+		await settle();
+
+		expect(recoveryKey()).toBe(persisted);
+		expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+	});
+
 	it('keeps an edit in progress when an equal copy of the values comes in', async () => {
 		const { rerender } = render(CustomAttributesTab, {
 			objectType: 'evidence',
+			objectId: 1,
 			existing: valuesOf('key-of-A'),
 			onSave: vi.fn()
 		});

@@ -2,8 +2,10 @@
   Drop-in "Custom attributes" tab body for analyst detail views.
 
   Encapsulates the edit / cancel / save loop so each object type's
-  detail view only needs to plug in three things:
+  detail view only needs to plug in four things:
     - `objectType`  — one of the eight fixture-seeded types
+    - `objectId`    — the row's id, for views that stay mounted while
+                      another object is selected
     - `existing`    — the row's current `custom_attributes` blob
     - `onSave(values)` — callback invoked with the new values map;
                         returns a Promise so we can spin the Save button
@@ -30,6 +32,7 @@
 
 	type Props = {
 		objectType: CustomAttributeObjectType;
+		objectId?: number | string;
 		existing?: Record<string, Record<string, unknown>> | null;
 		onSave: (values: Record<string, Record<string, unknown>>) => Promise<void>;
 		canEdit?: boolean;
@@ -38,6 +41,7 @@
 
 	let {
 		objectType,
+		objectId,
 		existing = null,
 		onSave,
 		canEdit = true,
@@ -62,10 +66,11 @@
 	// mounted while another object is selected (evidence, IOC, task
 	// lists), which hands over that object's values: the section must
 	// re-seed and edit mode end, or the previous object's values are
-	// shown, and saved, under this one (#1170). Compared by content so a
+	// shown, and saved, under this one (#1170). Compared by id, as two
+	// objects can hold equal values (both empty, say), and by content so a
 	// list refresh handing over an equal copy keeps an edit in progress,
 	// and left alone while saving so a failed save keeps the draft.
-	const existingKey = $derived(JSON.stringify(existing ?? null));
+	const existingKey = $derived(JSON.stringify([objectId ?? null, existing ?? null]));
 	let seededFrom = $state(untrack(() => existingKey));
 
 	$effect(() => {
