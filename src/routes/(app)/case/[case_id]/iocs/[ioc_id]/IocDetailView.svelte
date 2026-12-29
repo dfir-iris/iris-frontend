@@ -402,6 +402,7 @@
 							<TabsContent value="custom_attributes" class="mt-0 p-4">
 								<CustomAttributesTabWrapper
 									objectType="ioc"
+									objectId={ioc.ioc_id}
 									existing={(ioc.custom_attributes ?? null) as Record<
 										string,
 										Record<string, unknown>

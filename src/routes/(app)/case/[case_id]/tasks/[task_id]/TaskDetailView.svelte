@@ -361,6 +361,7 @@
 							<TabsContent value="custom_attributes" class="mt-0 p-4">
 								<CustomAttributesTabWrapper
 									objectType="task"
+									objectId={task.id}
 									existing={(task.custom_attributes ?? null) as Record<
 										string,
 										Record<string, unknown>
